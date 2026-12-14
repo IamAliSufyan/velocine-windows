@@ -2,6 +2,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   AlertTriangle,
   Check,
+  Download,
   Film,
   HardDrive,
   MoreHorizontal,
@@ -12,11 +13,25 @@ import {
   Users,
   X,
 } from 'lucide-preact';
+import { createPortal } from 'preact/compat';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Card, CardSkeleton, type LibraryActions } from './Card';
+import type { DownloadsStore } from './Downloads';
+import {
+  doneDownloadsByVideo,
+  findDoneDownloadForVideo,
+  findSourceDownload,
+  formatDownloadedCardMeta,
+  formatSeasonAddButtonLabel,
+  formatSeasonDownloadLabel,
+  formatSeasonEpisodeLabel,
+  formatSeasonPlanSummary,
+  type SourceDownloadButtonState,
+  sourceDownloadStatus,
+} from './downloadsText';
 import { ScrollRow } from './Home';
-import { DropdownButton, Menu, type MenuAnchor } from './Menu';
+import { DropdownButton, Menu, type MenuAnchor, type MenuItem } from './Menu';
 import {
   episodesUpTo,
   formatEpisodeCode,
@@ -46,6 +61,22 @@ const QUICK_PILLS: readonly { id: QuickMode; label: string }[] = [
   { id: 'direct', label: 'Direct' },
 ];
 
+function toTitle(d: api.TitleDetail): api.Title {
+  return {
+    id: d.id,
+    type: d.type,
+    name: d.name,
+    poster: d.poster,
+    background: d.background,
+    logo: d.logo,
+    description: d.description,
+    releaseInfo: d.releaseInfo,
+    imdbRating: d.imdbRating,
+    runtime: d.runtime,
+    genres: d.genres,
+  };
+}
+
 export function TitlePage(props: {
   type: string;
   id: string;
@@ -53,12 +84,14 @@ export function TitlePage(props: {
   initialVideoId?: string | null;
   autoPlay?: boolean;
   lib: LibraryActions;
+  downloads: DownloadsStore;
+  onOpenDownloads: () => void;
   onLibraryChanged: () => void;
   onOpenTitle: (t: api.Title) => void;
   onSearch: (query: string) => void;
   onPlaySource: (title: api.Title, videoId: string, displayName: string, source: StreamItem, fromStart?: boolean) => void;
 }) {
-  const { type, id, name, lib, onLibraryChanged, onOpenTitle, onSearch, onPlaySource } = props;
+  const { type, id, name, lib, downloads, onOpenDownloads, onLibraryChanged, onOpenTitle, onSearch, onPlaySource } = props;
   const [detail, setDetail] = useState<api.TitleDetail | null>(null);
   const [state, setState] = useState<api.TitleState | null>(null);
   const [error, setError] = useState('');
@@ -83,10 +116,16 @@ export function TitlePage(props: {
   const filterBtnRef = useRef<HTMLButtonElement>(null);
 
   const [pendingPlay, setPendingPlay] = useState(Boolean(props.autoPlay));
+  const [addingSources, setAddingSources] = useState<Set<string>>(() => new Set());
+  const [seasonFinding, setSeasonFinding] = useState<number | null>(null);
+  const [seasonDialog, setSeasonDialog] = useState<{ season: number; plan: api.SeasonPlan } | null>(null);
+  const [seasonStarting, setSeasonStarting] = useState(false);
   const detailSeq = useRef(0);
   const streamSeq = useRef(0);
   const similarSeq = useRef(0);
   const stateSeq = useRef(0);
+  const seasonPlanSeq = useRef(0);
+  const seasonBtnRef = useRef<HTMLButtonElement>(null);
 
   const isSeries = (detail?.type ?? type) === 'series' && (detail?.videos.length ?? 0) > 0;
 
@@ -170,7 +209,21 @@ export function TitlePage(props: {
     return detail.videos.find((v) => v.id === selectedVideoId) ?? detail.videos[0] ?? null;
   }, [detail, isSeries, selectedVideoId]);
 
-  const activeVideoId = isSeries ? (activeVideo?.id ?? null) : (detail?.id ?? id);
+  const activeVideoId = isSeries
+    ? (activeVideo?.id ?? null)
+    : type === 'series'
+      ? (selectedVideoId ?? id)
+      : (detail?.id ?? id);
+
+  const effectiveTitleId = detail?.id ?? id;
+  const doneByVideo = useMemo(
+    () => doneDownloadsByVideo(downloads.items, effectiveTitleId),
+    [downloads.items, effectiveTitleId],
+  );
+  const activeDoneDownload = useMemo(
+    () => (activeVideoId ? findDoneDownloadForVideo(downloads.items, effectiveTitleId, activeVideoId) : null),
+    [downloads.items, effectiveTitleId, activeVideoId],
+  );
 
   // Stream loading with stale-answer protection.
   const loadActiveStreams = useCallback(() => {
@@ -235,6 +288,11 @@ export function TitlePage(props: {
 
   const playFirstSource = useCallback(
     (sourceOverride?: StreamItem) => {
+      if (!sourceOverride && activeDoneDownload) {
+        setPendingPlay(false);
+        downloads.play(activeDoneDownload);
+        return;
+      }
       if (!detail || !activeVideoId) return;
       const chosen = sourceOverride ?? visibleSources[0] ?? sortedAll[0];
       if (chosen) {
@@ -249,12 +307,18 @@ export function TitlePage(props: {
       }
       toast('None of your addons has a source for this.');
     },
-    [detail, activeVideoId, visibleSources, sortedAll, streamsDone, onPlaySource, playDisplayName],
+    [activeDoneDownload, downloads, detail, activeVideoId, visibleSources, sortedAll, streamsDone, onPlaySource, playDisplayName],
   );
 
   // Fulfill pending Play (from autoPlay or clicking Play while sources are still arriving).
   useEffect(() => {
-    if (!pendingPlay || !detail || !activeVideoId) return;
+    if (!pendingPlay || !activeVideoId) return;
+    if (activeDoneDownload) {
+      setPendingPlay(false);
+      downloads.play(activeDoneDownload);
+      return;
+    }
+    if (!detail) return;
     const chosen = visibleSources[0] ?? sortedAll[0];
     if (chosen) {
       setPendingPlay(false);
@@ -262,7 +326,76 @@ export function TitlePage(props: {
     } else if (streamsDone) {
       setPendingPlay(false);
     }
-  }, [pendingPlay, detail, activeVideoId, visibleSources, sortedAll, streamsDone, onPlaySource, playDisplayName]);
+  }, [pendingPlay, activeDoneDownload, downloads, detail, activeVideoId, visibleSources, sortedAll, streamsDone, onPlaySource, playDisplayName]);
+
+  // Cancel any in-flight season lookup when switching seasons.
+  useEffect(() => {
+    seasonPlanSeq.current += 1;
+    setSeasonFinding(null);
+  }, [season]);
+
+  async function handleDownloadSource(source: StreamItem, srcKey: string) {
+    if (!detail || addingSources.has(srcKey)) return;
+    setAddingSources((prev) => {
+      const next = new Set(prev);
+      next.add(srcKey);
+      return next;
+    });
+    try {
+      await api.downloadAdd(toTitle(detail), isSeries ? activeVideo : null, source);
+      downloads.refresh();
+      toast('Added to Downloads');
+    } catch (err) {
+      toast(friendlyError(err, 'Try again in a moment.'));
+    } finally {
+      setAddingSources((prev) => {
+        if (!prev.has(srcKey)) return prev;
+        const next = new Set(prev);
+        next.delete(srcKey);
+        return next;
+      });
+    }
+  }
+
+  async function handleFindSeasonSources() {
+    if (!detail || seasonFinding !== null) return;
+    const targetSeason = season;
+    const seq = ++seasonPlanSeq.current;
+    setSeasonFinding(targetSeason);
+    try {
+      const plan = await api.downloadSeason(toTitle(detail), targetSeason);
+      if (seasonPlanSeq.current !== seq) return;
+      setSeasonFinding(null);
+      setSeasonDialog({ season: targetSeason, plan });
+    } catch (err) {
+      if (seasonPlanSeq.current !== seq) return;
+      setSeasonFinding(null);
+      toast(friendlyError(err, 'Try again in a moment.'));
+    }
+  }
+
+  async function handleSeasonStart() {
+    if (!detail || !seasonDialog || seasonStarting || seasonDialog.plan.picks.length === 0) return;
+    const picks = seasonDialog.plan.picks;
+    setSeasonStarting(true);
+    try {
+      await api.downloadSeasonStart(toTitle(detail), picks);
+      setSeasonDialog(null);
+      downloads.refresh();
+      toast(picks.length === 1 ? 'Added 1 download' : `Added ${picks.length} downloads`);
+      queueMicrotask(() => seasonBtnRef.current?.focus());
+    } catch (err) {
+      toast(friendlyError(err, 'Try again in a moment.'));
+    } finally {
+      setSeasonStarting(false);
+    }
+  }
+
+  const closeSeasonDialog = useCallback(() => {
+    if (seasonStarting) return;
+    setSeasonDialog(null);
+    queueMicrotask(() => seasonBtnRef.current?.focus());
+  }, [seasonStarting]);
 
   async function toggleInLibrary() {
     if (!detail) return;
@@ -472,7 +605,7 @@ export function TitlePage(props: {
 
           {isSeries && detail && (
             <section class="episodes-section" aria-label="Episodes">
-              <div class="seasons-bar">
+              <div class="seasons-bar dl-seasons-bar">
                 <div class="season-tabs" role="tablist" aria-label="Seasons">
                   {seasons.map((s) => (
                     <button
@@ -489,22 +622,37 @@ export function TitlePage(props: {
                 </div>
 
                 {seasonEpisodes.length > 0 && (
-                  <button
-                    type="button"
-                    class="chip-button"
-                    onClick={() =>
-                      void markEpisodes(
-                        seasonEpisodes.map((e) => e.id),
-                        !allSeasonWatched,
-                        allSeasonWatched
-                          ? `Marked ${season === 0 ? 'Specials' : `Season ${season}`} unwatched`
-                          : `Marked ${season === 0 ? 'Specials' : `Season ${season}`} watched`,
-                      )
-                    }
-                  >
-                    <Check size={14} />
-                    <span>{allSeasonWatched ? 'Mark season unwatched' : 'Mark season watched'}</span>
-                  </button>
+                  <div class="dl-season-actions">
+                    <button
+                      ref={seasonBtnRef}
+                      type="button"
+                      class="chip-button dl-season-btn"
+                      disabled={seasonFinding !== null}
+                      onClick={() => void handleFindSeasonSources()}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      <span>
+                        {seasonFinding !== null ? 'Finding sources...' : formatSeasonDownloadLabel(season)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      class="chip-button"
+                      onClick={() =>
+                        void markEpisodes(
+                          seasonEpisodes.map((e) => e.id),
+                          !allSeasonWatched,
+                          allSeasonWatched
+                            ? `Marked ${season === 0 ? 'Specials' : `Season ${season}`} unwatched`
+                            : `Marked ${season === 0 ? 'Specials' : `Season ${season}`} watched`,
+                        )
+                      }
+                    >
+                      <Check size={14} />
+                      <span>{allSeasonWatched ? 'Mark season unwatched' : 'Mark season watched'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -512,6 +660,7 @@ export function TitlePage(props: {
                 {seasonEpisodes.map((ep) => {
                   const isActive = activeVideo?.id === ep.id;
                   const epWatched = watchedEpSet.has(ep.id);
+                  const epDownloaded = doneByVideo.get(ep.id) ?? null;
                   const epProgress =
                     state && state.videoId === ep.id && state.offsetMs > 0 && state.durationMs > 0
                       ? Math.min(1, state.offsetMs / state.durationMs)
@@ -522,8 +671,10 @@ export function TitlePage(props: {
                       video={ep}
                       active={isActive}
                       watched={epWatched}
+                      downloaded={epDownloaded}
                       progress={epProgress}
                       onSelect={() => setSelectedVideoId(ep.id)}
+                      onPlayDownloaded={epDownloaded ? () => downloads.play(epDownloaded) : undefined}
                       onToggleWatched={() =>
                         void markEpisodes(
                           [ep.id],
@@ -587,8 +738,8 @@ export function TitlePage(props: {
               {!streamsDone && <span class="note">Loading addons...</span>}
             </div>
             <div class="sources-count" aria-label="Source count">
-              <strong>{visibleSources.length}</strong>
-              {hasSourceFilters && <span>/ {streams.length}</span>}
+              <strong>{visibleSources.length + (activeDoneDownload ? 1 : 0)}</strong>
+              {hasSourceFilters && <span>/ {streams.length + (activeDoneDownload ? 1 : 0)}</span>}
             </div>
           </div>
 
@@ -672,6 +823,7 @@ export function TitlePage(props: {
                 <button
                   type="button"
                   class="icon-button tiny"
+                  title="Clear source search"
                   aria-label="Clear source search"
                   onClick={() => setSourceSearch('')}
                 >
@@ -706,20 +858,43 @@ export function TitlePage(props: {
           )}
 
           <div class="sources-list" role="list">
-            {visibleSources.map((src, i) => (
-              <SourceCard
-                key={`${src.addonName}-${src.infoHash ?? src.url ?? i}-${i}`}
-                source={src}
-                onPlay={() => playFirstSource(src)}
+            {activeDoneDownload && (
+              <DownloadedSourceCard
+                item={activeDoneDownload}
+                onPlay={() => downloads.play(activeDoneDownload)}
               />
-            ))}
+            )}
+
+            {visibleSources.map((src, i) => {
+              const srcKey = `${src.addonName}-${src.infoHash ?? src.url ?? i}-${i}`;
+              const matched = activeVideoId
+                ? findSourceDownload(downloads.items, effectiveTitleId, activeVideoId, src)
+                : null;
+              const status = sourceDownloadStatus(matched);
+              const adding = addingSources.has(srcKey);
+              return (
+                <div key={srcKey} role="listitem" class="dl-source-row">
+                  <SourceCard
+                    source={src}
+                    onPlay={() => playFirstSource(src)}
+                    inRow
+                  />
+                  <SourceDownloadButton
+                    status={status}
+                    disabled={status.kind === 'idle' && (!detail || adding)}
+                    onDownload={() => void handleDownloadSource(src, srcKey)}
+                    onOpenDownloads={onOpenDownloads}
+                  />
+                </div>
+              );
+            })}
 
             {!streamsDone &&
               Array.from({ length: visibleSources.length ? 2 : 5 }).map((_, i) => (
                 <div key={`skel-${i}`} class="source-card skeleton pulse" style={{ height: 84 }} aria-hidden="true" />
               ))}
 
-            {streamsDone && !streamsError && streams.length === 0 && (
+            {streamsDone && !streamsError && streams.length === 0 && !activeDoneDownload && (
               <div class="sources-empty">
                 <strong>None of your addons has a source for this</strong>
                 <p class="note">
@@ -747,6 +922,13 @@ export function TitlePage(props: {
           </div>
         </aside>
       </div>
+
+      <SeasonDownloadDialog
+        dialog={seasonDialog}
+        busy={seasonStarting}
+        onConfirm={() => void handleSeasonStart()}
+        onCancel={closeSeasonDialog}
+      />
     </div>
   );
 }
@@ -755,8 +937,10 @@ function EpisodeRow(props: {
   video: api.Video;
   active: boolean;
   watched: boolean;
+  downloaded: api.DownloadItem | null;
   progress: number;
   onSelect: () => void;
+  onPlayDownloaded?: () => void;
   onToggleWatched: () => void;
   onMarkUpToHere: () => void;
 }) {
@@ -767,10 +951,31 @@ function EpisodeRow(props: {
   const date = formatReleaseDate(video.released);
   const pct = props.progress > 0.01 && props.progress < 0.98 ? Math.round(props.progress * 100) : 0;
 
+  const menuItems = useMemo<MenuItem[]>(() => {
+    const items: MenuItem[] = [];
+    if (props.downloaded && props.onPlayDownloaded) {
+      items.push({
+        id: 'play-downloaded',
+        label: 'Play downloaded file',
+        onSelect: props.onPlayDownloaded,
+      });
+    }
+    items.push(
+      { id: 'select', label: 'Load sources', onSelect: props.onSelect },
+      {
+        id: 'watched',
+        label: props.watched ? 'Mark unwatched' : 'Mark watched',
+        onSelect: props.onToggleWatched,
+      },
+      { id: 'upto', label: 'Mark watched up to here', onSelect: props.onMarkUpToHere },
+    );
+    return items;
+  }, [props.downloaded, props.onMarkUpToHere, props.onPlayDownloaded, props.onSelect, props.onToggleWatched, props.watched]);
+
   return (
     <div
       role="listitem"
-      class={`episode-row ${props.active ? 'active' : ''}`}
+      class={`episode-row dl-episode-row ${props.active ? 'active' : ''}`}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -819,6 +1024,14 @@ function EpisodeRow(props: {
             </strong>
             {date && <span class="episode-date">{date}</span>}
           </div>
+          {props.downloaded && (
+            <div class="dl-ep-badges">
+              <span class="dl-ep-badge">
+                <Check size={11} strokeWidth={2.5} aria-hidden="true" />
+                <span>Downloaded</span>
+              </span>
+            </div>
+          )}
           {video.overview && <p class="episode-overview">{video.overview}</p>}
         </div>
       </button>
@@ -836,6 +1049,7 @@ function EpisodeRow(props: {
         <button
           type="button"
           class="icon-button small-icon"
+          title="More actions"
           aria-label={`More actions for ${code}`}
           onClick={(e) => setMenuAnchor({ kind: 'element', el: e.currentTarget, align: 'right' })}
         >
@@ -847,21 +1061,224 @@ function EpisodeRow(props: {
         anchor={menuAnchor}
         label={`Actions for ${code}`}
         onClose={() => setMenuAnchor(null)}
-        items={[
-          { id: 'select', label: 'Load sources', onSelect: props.onSelect },
-          {
-            id: 'watched',
-            label: props.watched ? 'Mark unwatched' : 'Mark watched',
-            onSelect: props.onToggleWatched,
-          },
-          { id: 'upto', label: 'Mark watched up to here', onSelect: props.onMarkUpToHere },
-        ]}
+        items={menuItems}
       />
     </div>
   );
 }
 
-export function SourceCard({ source, onPlay }: { source: StreamItem; onPlay: () => void }) {
+const SOURCE_RING_RADIUS = 9;
+const SOURCE_RING_CIRC = 2 * Math.PI * SOURCE_RING_RADIUS;
+
+function SourceDownloadButton(props: {
+  status: SourceDownloadButtonState;
+  disabled: boolean;
+  onDownload: () => void;
+  onOpenDownloads: () => void;
+}) {
+  const { status } = props;
+  if (status.kind === 'done') {
+    return (
+      <button
+        type="button"
+        class="icon-button dl-source-btn dl-source-done"
+        title={status.title}
+        aria-label={status.ariaLabel}
+        onClick={props.onOpenDownloads}
+      >
+        <Check size={16} strokeWidth={2.5} aria-hidden="true" />
+      </button>
+    );
+  }
+  if (status.kind === 'active') {
+    const ringRatio = status.ratio !== null ? status.ratio : 0.3;
+    const dashOffset = SOURCE_RING_CIRC * (1 - ringRatio);
+    return (
+      <button
+        type="button"
+        class={`icon-button dl-source-btn dl-source-active dl-tone-${status.tone}`}
+        title={status.title}
+        aria-label={status.ariaLabel}
+        onClick={props.onOpenDownloads}
+      >
+        <svg class="dl-ring" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="dl-ring-track" cx="12" cy="12" r={SOURCE_RING_RADIUS} />
+          <circle
+            class={`dl-ring-fill ${status.ratio === null ? 'unknown' : ''}`}
+            cx="12"
+            cy="12"
+            r={SOURCE_RING_RADIUS}
+            stroke-dasharray={SOURCE_RING_CIRC}
+            stroke-dashoffset={dashOffset}
+            transform="rotate(-90 12 12)"
+          />
+        </svg>
+        <Download size={10} class="dl-ring-icon" aria-hidden="true" />
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      class="icon-button dl-source-btn"
+      title={status.title}
+      aria-label={status.ariaLabel}
+      disabled={props.disabled}
+      onClick={props.onDownload}
+    >
+      <Download size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
+function DownloadedSourceCard(props: { item: api.DownloadItem; onPlay: () => void }) {
+  const meta = formatDownloadedCardMeta(props.item);
+  return (
+    <button
+      type="button"
+      role="listitem"
+      class="source-card dl-offline-card"
+      onClick={props.onPlay}
+      title={`Play downloaded file: ${meta.fileLine}`}
+    >
+      <div class="source-top dl-offline-top">
+        <span class="dl-offline-heading">
+          <Check size={14} strokeWidth={2.5} aria-hidden="true" />
+          <span>Downloaded file</span>
+        </span>
+        <span class="dl-offline-tag">Offline</span>
+      </div>
+
+      {(meta.quality || meta.size) && (
+        <div class="source-tags">
+          {meta.quality && <span class="source-tag">{meta.quality}</span>}
+          {meta.size && (
+            <span class="source-tag dl-offline-size">
+              <HardDrive size={10} aria-hidden="true" />
+              <span>{meta.size}</span>
+            </span>
+          )}
+        </div>
+      )}
+
+      <p class="source-file">{meta.fileLine}</p>
+    </button>
+  );
+}
+
+function SeasonDownloadDialog(props: {
+  dialog: { season: number; plan: api.SeasonPlan } | null;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const { dialog, busy } = props;
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!dialog) return;
+    if (dialog.plan.picks.length > 0) confirmBtnRef.current?.focus();
+    else cancelBtnRef.current?.focus();
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!busy) props.onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [dialog, busy, props.onCancel]);
+
+  if (!dialog) return null;
+
+  const { season, plan } = dialog;
+  const title = formatSeasonDownloadLabel(season);
+  const summary = formatSeasonPlanSummary(plan);
+  const canAdd = plan.picks.length > 0;
+
+  return createPortal(
+    <div
+      class="veil confirm-veil dl-season-veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) props.onCancel();
+      }}
+    >
+      <div
+        class="confirm-dialog dl-season-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dl-season-title"
+        aria-describedby="dl-season-body"
+      >
+        <h2 id="dl-season-title">{title}</h2>
+        <p id="dl-season-body">{summary}</p>
+
+        {plan.missing.length > 0 && (
+          <div class="dl-season-group">
+            <h3 class="dl-season-group-title">No source found ({plan.missing.length})</h3>
+            <ul class="dl-season-list">
+              {plan.missing.map((ep) => {
+                const label = formatSeasonEpisodeLabel(ep);
+                return (
+                  <li key={ep.id} title={label}>
+                    {label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {plan.have.length > 0 && (
+          <div class="dl-season-group">
+            <h3 class="dl-season-group-title">Already in Downloads ({plan.have.length})</h3>
+            <ul class="dl-season-list">
+              {plan.have.map((ep) => {
+                const label = formatSeasonEpisodeLabel(ep);
+                return (
+                  <li key={ep.id} title={label}>
+                    {label}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        <div class="confirm-actions dl-season-dialog-actions">
+          <button ref={cancelBtnRef} type="button" class="button" disabled={busy} onClick={props.onCancel}>
+            Cancel
+          </button>
+          {canAdd && (
+            <button
+              ref={confirmBtnRef}
+              type="button"
+              class="button primary"
+              disabled={busy}
+              onClick={props.onConfirm}
+            >
+              {busy ? 'Adding...' : formatSeasonAddButtonLabel(plan.picks.length)}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function SourceCard({
+  source,
+  onPlay,
+  inRow = false,
+}: {
+  source: StreamItem;
+  onPlay: () => void;
+  inRow?: boolean;
+}) {
   const { facts } = source;
   const qualityText =
     facts.resolution ||
@@ -898,7 +1315,7 @@ export function SourceCard({ source, onPlay }: { source: StreamItem; onPlay: () 
   return (
     <button
       type="button"
-      role="listitem"
+      role={inRow ? undefined : 'listitem'}
       class="source-card"
       onClick={onPlay}
       title={fileLine}

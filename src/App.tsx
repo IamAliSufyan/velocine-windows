@@ -740,6 +740,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             initialVideoId={page.videoId}
             autoPlay={page.autoPlay}
             lib={lib}
+            downloads={downloadsStore}
+            onOpenDownloads={() => go({ name: 'downloads' })}
             onLibraryChanged={refreshLibrary}
             onOpenTitle={(t) => openTitle(t)}
             onSearch={openSearch}
