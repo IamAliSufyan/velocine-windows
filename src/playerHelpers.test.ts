@@ -3,6 +3,8 @@ import type { AddonSubtitle, Chapter, PlayerStats, StreamItem, Track, Video } fr
 import {
   buildStatsRows,
   chapterAt,
+  segmentAt,
+  skipSegments,
   clampBubbleX,
   cleanAudioCodec,
   cleanSubtitleCodec,
@@ -414,5 +416,22 @@ describe('normalizeSkipStep', () => {
     expect(normalizeSkipStep('30')).toBe(30);
     expect(normalizeSkipStep(undefined)).toBe(10);
     expect(normalizeSkipStep('7')).toBe(10);
+  });
+});
+
+describe('skipping the intro', () => {
+  it('uses the file\'s chapters first and the online times for the rest', () => {
+    const chapters = [{ title: 'Intro', time: 30 }, { title: 'Castle', time: 90 }];
+    const found = skipSegments(chapters, 1200, [
+      { kind: 'intro', start: 5, end: 50 },
+      { kind: 'outro', start: 1100, end: 1300 },
+    ]);
+    expect(found).toEqual([{ kind: 'intro', start: 30, end: 90 }, { kind: 'outro', start: 1100, end: 1200 }]);
+    expect(segmentAt(found, 29)).toBeNull();
+    expect(segmentAt(found, 30)?.kind).toBe('intro');
+    expect(segmentAt(found, 89)).toBeNull();
+  });
+  it('leaves a long first chapter called Intro alone', () => {
+    expect(skipSegments([{ title: 'Intro', time: 0 }, { title: 'Two', time: 900 }], 1800, [])).toEqual([]);
   });
 });

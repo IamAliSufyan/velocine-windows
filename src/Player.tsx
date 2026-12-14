@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { enterFullscreen, leaveFullscreen } from './fullscreen';
 import {
   Activity,
   ArrowLeft,
@@ -20,7 +20,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import type { DownloadsStore } from './Downloads';
 import { findDoneDownloadForVideo } from './downloadsText';
@@ -28,6 +28,9 @@ import { friendlyError } from './pages';
 import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
   chapterAt,
+  segmentAt,
+  type SkipMode,
+  skipSegments,
   clampBubbleX,
   cycleSubtitleTrack,
   DEFAULT_SETTINGS,
@@ -116,6 +119,8 @@ export function Player(props: {
   what?: PlayingWhat;
   autoNext?: boolean;
   skipStep: number;
+  fullscreenScreen?: string;
+  skipMode: SkipMode;
   subtitlesOff: boolean;
   onPlay?: (
     title: api.Title,
@@ -141,6 +146,8 @@ export function Player(props: {
   const [volume, setVolume] = useState(100);
   const [tracks, setTracks] = useState<api.Track[]>([]);
   const [chapters, setChapters] = useState<api.Chapter[]>([]);
+  const [onlineSegments, setOnlineSegments] = useState<api.SkipSegment[]>([]);
+  const skippedByItself = useRef(new Set<number>());
   const [settings, setSettings] = useState<PlayerSettings>(DEFAULT_SETTINGS);
 
   const [full, setFull] = useState(false);
@@ -179,6 +186,8 @@ export function Player(props: {
   const skippedTimer = useRef(0);
   const addonLoadedRef = useRef(false);
   const upNextAskedRef = useRef(false);
+  const fullscreenScreenRef = useRef(props.fullscreenScreen);
+  fullscreenScreenRef.current = props.fullscreenScreen;
   const listenerReadyRef = useRef<Promise<unknown>>(Promise.resolve());
   const detailTitleKeyRef = useRef('');
   const detailSeqRef = useRef(0);
@@ -244,7 +253,6 @@ export function Player(props: {
   const keepShown = !loaded || paused || panel !== null || drawer !== null || overBars || scrubbing;
   const keepShownRef = useRef(keepShown);
   keepShownRef.current = keepShown;
-  const win = getCurrentWindow();
 
   function wake() {
     setResting(false);
@@ -357,7 +365,7 @@ export function Player(props: {
       setMini(false);
       miniRef.current = false;
     }
-    await win.setFullscreen(on);
+    await (on ? enterFullscreen(fullscreenScreenRef.current) : leaveFullscreen());
     setFull(on);
     fullRef.current = on;
   }
@@ -366,7 +374,7 @@ export function Player(props: {
     if (on === miniRef.current) return;
     if (on) {
       if (fullRef.current) {
-        await win.setFullscreen(false);
+        await leaveFullscreen();
         setFull(false);
         fullRef.current = false;
       }
@@ -723,9 +731,51 @@ export function Player(props: {
       clearTimeout(hoverTimerRef.current);
       prevLookupSeqRef.current += 1;
       void stop.then((s) => s());
-      void win.setFullscreen(false);
+      void leaveFullscreen();
       void api.closePlayer();
+      void api.taskbarButtons(false, false, false, false);
     };
+  }, []);
+
+  // Skip intro, recap and credits.
+  const segments = useMemo(() => skipSegments(chapters, duration, onlineSegments), [chapters, duration, onlineSegments]);
+  const segment = loaded && props.skipMode !== 'off' ? segmentAt(segments, time) : null;
+  const skipVideoId = isSeries && props.skipMode !== 'off' ? props.what?.videoId : undefined;
+  useEffect(() => {
+    setOnlineSegments([]);
+    if (!skipVideoId) return;
+    let stale = false;
+    api.skipTimes(skipVideoId).then((s) => !stale && setOnlineSegments(s), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [skipVideoId]);
+  function skipSegment() {
+    if (!segment) return;
+    setTime(segment.end);
+    timeRef.current = segment.end;
+    void api.seekTo(segment.end);
+  }
+  useEffect(() => {
+    // Only once each, so going back to watch the intro works. The credits stay: the next episode has its own card.
+    if (props.skipMode !== 'auto' || !segment || segment.kind === 'outro' || skippedByItself.current.has(segment.start)) return;
+    skippedByItself.current.add(segment.start);
+    skipSegment();
+    showFeedback(segment.kind === 'intro' ? 'Intro skipped' : 'Recap skipped');
+  }, [segment, props.skipMode]);
+
+  // The buttons on the Windows taskbar preview.
+  const hasNext = !!props.what && !!upNext;
+  useEffect(() => {
+    if (loaded) void api.taskbarButtons(true, paused, isSeries, hasNext);
+  }, [loaded, paused, isSeries, hasNext]);
+  useEffect(() => {
+    const stop = listen<string>('media-button', ({ payload }) => {
+      if (payload === 'toggle') void api.togglePause();
+      else if (payload === 'next') goNextRef.current(false);
+      else if (payload === 'previous') void goPreviousRef.current();
+    });
+    return () => void stop.then((s) => s());
   }, []);
 
   // Start (or replace) the playing video whenever playKey changes.
@@ -742,6 +792,7 @@ export function Player(props: {
     setBuffered(0);
     setTracks([]);
     setChapters([]);
+    skippedByItself.current.clear();
     setSettings((prev) => ({ ...prev, subtitleDelay: 0, audioDelay: 0, secondSubOn: false }));
     setAddonSubs(null);
     setAddonLoading(false);
@@ -974,6 +1025,13 @@ export function Player(props: {
         e.stopPropagation();
         wake();
         togglePanel(k === 'c' ? 'subtitles' : k === 'a' ? 'audio' : 'playback', true);
+        return;
+      }
+
+      if (k === 'Enter' && segment && !showUpNextCard && !panel && !drawer && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        e.stopPropagation();
+        skipSegment();
         return;
       }
 
@@ -1358,6 +1416,13 @@ export function Player(props: {
             openSourcesFor(video, streams, false);
           }}
         />
+      )}
+
+      {segment && !showUpNextCard && !panel && !drawer && !mini && (
+        <button type="button" class="button primary skip-segment" onClick={skipSegment}>
+          Skip {segment.kind === 'outro' ? 'credits' : segment.kind}
+          <kbd>Enter</kbd>
+        </button>
       )}
 
       {showUpNextCard && upNext && secondsLeft !== null && (

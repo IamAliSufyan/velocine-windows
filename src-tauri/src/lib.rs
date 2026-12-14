@@ -5,6 +5,7 @@ mod local;
 mod mpv;
 mod player_tools;
 mod secret;
+mod skip;
 mod store;
 mod stremio;
 mod video_window;
@@ -15,7 +16,7 @@ mod updates;
 
 use commands::State;
 use store::Store;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -23,9 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, arguments, folder| {
             tray::show_from_tray(app);
             if let Some(file) = commands::file_argument(&arguments, folder.as_ref()) {
-                let name = commands::file_name(&file);
-                app.state::<State>().set_file(file);
-                let _ = app.emit("open-file", name);
+                commands::open_path(app, file);
             }
         }))
         .plugin(tauri_plugin_opener::init())
@@ -49,6 +48,11 @@ pub fn run() {
             }
             WindowEvent::CloseRequested { api, .. } => {
                 tray::on_close_requested(window, api);
+            }
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                if let Some(file) = commands::dropped_file(paths) {
+                    commands::open_path(window.app_handle(), file);
+                }
             }
             _ => {}
         })
@@ -100,6 +104,7 @@ pub fn run() {
             commands::addon_subtitles,
             commands::use_addon_subtitle,
             commands::up_next,
+            skip::skip_times,
             commands::hover_picture,
             commands::set_mini,
             downloads::download_add,

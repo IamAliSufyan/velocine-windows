@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri::ipc::Channel;
 use tauri_plugin_dialog::DialogExt;
 
@@ -597,6 +597,38 @@ pub(crate) fn check_local_path(path: &str, folders: &[PathBuf]) -> Result<PathBu
         return Err("That file is not in one of your folders.".into());
     }
     Ok(p)
+}
+
+/// Looks up what a file from anywhere on the computer is, for at most three seconds. Only a name with an episode or
+/// a year is looked up: "Holiday.mp4" is somebody's own video and must never end up in their Stremio history.
+pub(crate) fn find_file_match(app: &AppHandle, path: &Path) {
+    let guess = local::parse(&file_name(path), path.parent().and_then(Path::to_str));
+    let sure = guess.label().is_some() || guess.year.is_some();
+    if !sure || guess.title.trim().is_empty() {
+        return;
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let s = app.state::<State>();
+        if cached_match(&s, &guess).is_none()
+            && let Ok(addons) = s.addons()
+            && let Ok(found) = search_all_addons(&addons, &guess.title)
+            && let Some(title) = local::match_title(&guess, &found)
+            && let Ok(value) = serde_json::to_value(&title)
+        {
+            let _ = s.store.remember_titles(std::slice::from_ref(&title));
+            let _ = s.store.put_cached(&match_key(&guess), &value, now());
+        }
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(3));
+}
+
+/// What a file from anywhere is, if its name says so clearly.
+pub(crate) fn opened_session(s: &State, path: &Path) -> Option<Session> {
+    let guess = local::parse(&file_name(path), path.parent().and_then(Path::to_str));
+    (guess.label().is_some() || guess.year.is_some()).then(|| local_session(s, path)).flatten()
 }
 
 pub(crate) fn local_session(s: &State, path: &Path) -> Option<Session> {

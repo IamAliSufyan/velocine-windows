@@ -23,6 +23,8 @@ import {
   friendlyError,
   moveRowPref,
   parseRowPrefs,
+  renameRowPref,
+  rowName,
   pickHeroTitles,
   serializeRowPrefs,
   titleKey,
@@ -200,7 +202,7 @@ export function Home(props: {
   }
 
   const allRowNames = ordered.all.map((e) => e.row.title);
-  const rowsCustomized = rowPrefs.order.length > 0 || rowPrefs.hidden.length > 0;
+  const rowsCustomized = rowPrefs.order.length > 0 || rowPrefs.hidden.length > 0 || Object.keys(rowPrefs.names).length > 0;
 
   return (
     <div class={`home-page ${showHero && activeHero ? 'has-hero' : ''}`}>
@@ -276,7 +278,7 @@ export function Home(props: {
                 <button
                   type="button"
                   class="text-button small-link"
-                  onClick={() => saveRowPrefs({ order: [], hidden: [] })}
+                  onClick={() => saveRowPrefs({ order: [], hidden: [], names: {} })}
                 >
                   Reset
                 </button>
@@ -298,9 +300,29 @@ export function Home(props: {
             <div class="edit-rows-list">
               {ordered.all.map((entry, idx) => (
                 <div key={entry.row.title} class={`edit-row-item ${entry.hidden ? 'is-hidden' : ''}`}>
-                  <span class="edit-row-name" title={entry.row.title}>
-                    {entry.row.title}
-                  </span>
+                  <input
+                    class="edit-row-name"
+                    aria-label={`Name of ${entry.row.title}`}
+                    title="Click to rename"
+                    placeholder={entry.row.title}
+                    value={rowName(rowPrefs, entry.row.title)}
+                    spellcheck={false}
+                    maxLength={60}
+                    onKeyDown={(e) => {
+                      // The menu around it uses arrow keys, letters and Escape itself.
+                      e.stopPropagation();
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') {
+                        e.currentTarget.value = rowName(rowPrefs, entry.row.title);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    onChange={(e) => {
+                      const next = renameRowPref(rowPrefs, entry.row.title, e.currentTarget.value);
+                      e.currentTarget.value = rowName(next, entry.row.title);
+                      saveRowPrefs(next);
+                    }}
+                  />
                   <div class="edit-row-actions">
                     <button
                       type="button"
@@ -381,7 +403,7 @@ export function Home(props: {
       ) : filteredRows.length > 0 ? (
         <div class="home-rows">
           {filteredRows.map((row) => (
-            <ScrollRow key={row.title} title={row.title} count={row.items.length}>
+            <ScrollRow key={row.title} title={rowName(rowPrefs, row.title)} count={row.items.length}>
               {row.items.map((item) => (
                 <Card
                   key={titleKey(item)}

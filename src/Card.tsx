@@ -11,6 +11,8 @@ export interface LibraryActions {
   watchedIds: ReadonlySet<string>;
   toggleLibrary: (title: api.Title) => void;
   toggleWatched: (title: api.Title) => void;
+  /** Middle click: a look at the title without leaving the page. */
+  preview: (title: api.Title) => void;
   onSignIn: () => void;
 }
 
@@ -99,6 +101,13 @@ export function Card(props: {
         onClick={handleClick}
         onDblClick={() => props.onDblClick?.(title)}
         onKeyDown={handleKeyDown}
+        onMouseDown={(e) => {
+          // Otherwise the browser starts its scroll mode.
+          if (e.button === 1) e.preventDefault();
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) lib.preview(title);
+        }}
         onContextMenu={openMenuAt}
       >
         <div class="poster-box">

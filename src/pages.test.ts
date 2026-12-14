@@ -8,6 +8,8 @@ import {
   friendlyError,
   moveRowPref,
   parseRowPrefs,
+  renameRowPref,
+  rowName,
   pickHeroTitles,
   resumeLabel,
   serializeRowPrefs,
@@ -53,10 +55,10 @@ describe('row order preferences', () => {
   ];
 
   it('parses invalid JSON safely and round-trips prefs', () => {
-    expect(parseRowPrefs(undefined)).toEqual({ order: [], hidden: [] });
-    expect(parseRowPrefs('{bad')).toEqual({ order: [], hidden: [] });
-    const raw = serializeRowPrefs({ order: ['Classics', 'Popular Movies', 'Classics'], hidden: ['Top Series'] });
-    expect(parseRowPrefs(raw)).toEqual({ order: ['Classics', 'Popular Movies'], hidden: ['Top Series'] });
+    expect(parseRowPrefs(undefined)).toEqual({ order: [], hidden: [], names: {} });
+    expect(parseRowPrefs('{bad')).toEqual({ order: [], hidden: [], names: {} });
+    const raw = serializeRowPrefs({ order: ['Classics', 'Popular Movies', 'Classics'], hidden: ['Top Series'], names: { Classics: 'Old films' } });
+    expect(parseRowPrefs(raw)).toEqual({ order: ['Classics', 'Popular Movies'], hidden: ['Top Series'], names: { Classics: 'Old films' } });
   });
 
   it('orders rows, appends unknown rows, moves up/down, and hides rows', () => {
@@ -148,5 +150,15 @@ describe('resumeLabel and episode helpers', () => {
     expect(friendlyError('Network timeout', 'Check your connection and try again.')).toBe(
       'Network timeout. Check your connection and try again.',
     );
+  });
+});
+
+describe('row names', () => {
+  it('keeps a new name and goes back to the real one when it is emptied', () => {
+    const empty = parseRowPrefs(undefined);
+    const named = renameRowPref(empty, 'addon · Movies', '  Films ');
+    expect(rowName(named, 'addon · Movies')).toBe('Films');
+    expect(rowName(named, 'constructor')).toBe('constructor');
+    expect(renameRowPref(named, 'addon · Movies', ' ')).toEqual(empty);
   });
 });

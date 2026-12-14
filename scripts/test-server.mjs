@@ -477,6 +477,12 @@ async function handleHttps(req, res) {
     return sendJson(res, 200, [...changedLibrary.values()]);
   }
 
+  // IntroDB: only season 2, episode 1 of the test series has a timed intro.
+  if (req.method === 'GET' && path === '/segments') {
+    const known = url.search === '?imdb_id=tt9900001&season=2&episode=1';
+    return sendJson(res, 200, { intro: known ? { start_ms: 500, end_ms: 10_000 } : null, recap: null, outro: null });
+  }
+
   if (req.method === 'POST' && path.startsWith('/api/')) {
     let body;
     try {

@@ -2,7 +2,7 @@
 // Usage: node drive.mjs <app.exe> <folder for the pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const [exe, folder] = process.argv.slice(2);
@@ -71,6 +71,10 @@ async function open(...args) {
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 620, y: 310 });
       await sleep(300);
     },
+    async middleClick(selector) {
+      const at = await page.run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 3 }; })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'middle', clickCount: 1 });
+    },
     async hoverSeek(part) {
       const { x, y } = await page.run(`(() => { const r = document.querySelector('.seek-wrap').getBoundingClientRect(); return { x: r.x + r.width * ${part}, y: r.y + r.height / 2 }; })()`);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
@@ -88,6 +92,7 @@ async function open(...args) {
   return page;
 }
 
+const failed = [];
 function picture(name, ...options) {
   execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'screenshot.ps1'), join(folder, `${name}.png`), ...options], { stdio: 'inherit' });
   console.log(`picture: ${name}`);
@@ -216,6 +221,31 @@ picture('15-home');
 await page.run(`document.querySelector('.page, main').scrollTo(0, 520)`);
 await sleep(1000);
 picture('16-home-rows');
+await step('middle click and row names', async () => {
+  const name = await page.run(`document.querySelector('.poster-card .poster-name').innerText`);
+  await page.middleClick('.poster-card .poster-hit');
+  await until('the preview', () => page.run(`!!document.querySelector('.floating-preview')`));
+  await sleep(1200);
+  picture('16b-preview');
+  expect(`the preview of ${name} opens and Home stays`, await page.run(`!!document.querySelector('.home-page')`));
+  await page.key('Escape', 27);
+  await until('the preview closed', () => page.run(`!document.querySelector('.floating-preview')`));
+
+  const rename = async (text) => {
+    await page.run(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Edit rows').click()`);
+    await until('the row editor', () => page.run(`!!document.querySelector('input.edit-row-name')`));
+    await page.run(`(() => { const i = document.querySelector('input.edit-row-name'); i.focus(); i.select(); })()`);
+    if (text) await page.type(text);
+    else await page.key('Delete', 46);
+    picture(text ? '16c-row-name' : '16d-row-name-back');
+    await page.key('Enter', 13);
+    await page.key('Escape', 27);
+  };
+  await rename('My films');
+  await page.see('My films');
+  await rename('');
+  await until('the old name is back', () => page.run(`!document.body.innerText.includes('My films')`));
+});
 
 await page.key('2', 50, CTRL);
 await until('the Discover posters', () => page.run(`document.querySelectorAll('.poster-card img').length >= 20`));
@@ -251,7 +281,6 @@ await until('the progress in the account', async () => (await saved('tt9900001')
 expect('a source plays and its progress reaches the account', (await saved('tt9900001')).state.timeOffset >= 10_000);
 
 // One failed step doesn't hide the others: each Windows run takes long.
-const failed = [];
 async function step(name, run) {
   try {
     await run();
@@ -453,9 +482,9 @@ await step('downloaded file from everywhere', async () => {
     await until('the end of the player', async () => !(await has('.player')));
   };
   // A torrent of the episode, never the one that was downloaded.
-  const peer = (episode) => `[...document.querySelectorAll('.sources-panel .dl-source-row .source-card')].find((c) => c.textContent.includes('tt9900001.1.${episode}.') && /Source5(?!\\d)/.test(c.textContent))`;
+  const peer = (episode) => `[...document.querySelectorAll('.sources-panel .dl-source-row .source-card')].find((c) => c.textContent.includes('tt9900001.2.${episode}.') && /Source5(?!\\d)/.test(c.textContent))`;
   const playPeer = async (episode) => {
-    await page.run(`document.querySelectorAll('.season-tabs button')[0].click()`);
+    await page.run(`document.querySelectorAll('.season-tabs button')[1].click()`);
     await sleep(300);
     await page.run(`document.querySelectorAll('.episode-hit')[${episode - 1}].click()`);
     await until('the sources', () => page.run(`!!${peer(episode)}`));
@@ -469,11 +498,26 @@ await step('downloaded file from everywhere', async () => {
   await playPeer(1);
   await until('E1', async () => (await page.run(`document.querySelector('.player .name')?.innerText.includes('E1')`)) && (await page.seconds()) >= 1, 40);
   expect('the episode before it comes from the server', await streams());
+  await until('the Skip button', () => page.run(`document.querySelector('.skip-segment')?.innerText.includes('Skip intro')`));
+  picture('34a-skip-intro', '-Video');
+  await page.key('Enter', 13);
+  await until('the end of the intro', async () => (await page.seconds()) >= 10, 5);
+  expect('Enter skips an intro that is known online', true);
   await page.key('e', 69);
   await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 2`));
   await page.run(`document.querySelectorAll('.drawer-ep-row')[1].click()`);
   await playing('E2');
   expect('the episode list plays the file', !(await streams()));
+  // Dropping a file takes the same way as opening it from Explorer.
+  const subtitles = join(folder, 'Dropped.srt');
+  writeFileSync(subtitles, '1\n00:00:00,000 --> 00:05:00,000\nFrom a dropped file\n');
+  spawn(exe, [subtitles], { stdio: 'inherit' });
+  await until('the dropped subtitles', () => page.run(`document.querySelector('.toast')?.innerText.includes('Dropped.srt')`));
+  await page.key('c', 67);
+  await until('them in the panel', () => active('Dropped.srt'));
+  expect('a subtitle file from the computer is shown', true);
+  picture('34a-dropped-subtitles', '-Video');
+  await page.key('c', 67);
   await page.wakeMouse();
   await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);
   await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);

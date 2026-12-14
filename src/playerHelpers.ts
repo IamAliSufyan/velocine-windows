@@ -1,6 +1,6 @@
 /** Pure helpers for the player: track/codec formatting, chapters, timing, speed, stats. */
 
-import type { AddonSubtitle, Chapter, FitMode, PlayerSetting, PlayerStats, StreamItem, Title, Track, Video } from './api';
+import type { AddonSubtitle, Chapter, FitMode, PlayerSetting, PlayerStats, SkipSegment, StreamItem, Title, Track, Video } from './api';
 import { clock } from './shell';
 import { isDirect, languageName as flagLanguageName, pickBest } from './sources';
 
@@ -548,4 +548,41 @@ export function isTextInput(
     return !NON_TEXT_INPUT_TYPES.has(type);
   }
   return false;
+}
+
+export const SKIP_MODES = [
+  { value: 'button', label: 'Show a button' },
+  { value: 'auto', label: 'Skip by itself' },
+  { value: 'off', label: 'Off' },
+] as const;
+export type SkipMode = (typeof SKIP_MODES)[number]['value'];
+
+export function normalizeSkipMode(raw: string | undefined): SkipMode {
+  return SKIP_MODES.find((m) => m.value === raw)?.value ?? 'button';
+}
+
+const CHAPTER_KINDS: [SkipSegment['kind'], RegExp][] = [
+  ['recap', /^(recap|previously( on.*)?)$/i],
+  ['intro', /^(intro(duction)?|opening( (credits|theme|song))?|op|title sequence)$/i],
+  ['outro', /^(outro|ending( (credits|theme|song))?|ed|(end )?credits|end titles)$/i],
+];
+/** A longer "Intro" chapter is part of the story, not a title sequence. */
+const LONGEST_INTRO_S = 240;
+
+/** The parts that can be skipped. Chapters in the file are exact, so they win over the online ones of the same kind. */
+export function skipSegments(chapters: readonly Chapter[], duration: number, online: readonly SkipSegment[]): SkipSegment[] {
+  const found: SkipSegment[] = [];
+  chapters.forEach((ch, i) => {
+    const kind = CHAPTER_KINDS.find(([, name]) => name.test((ch.title ?? '').trim()))?.[0];
+    const end = chapters[i + 1]?.time ?? duration;
+    if (kind && end > ch.time && (kind === 'outro' || end - ch.time <= LONGEST_INTRO_S)) found.push({ kind, start: ch.time, end });
+  });
+  const known = new Set(found.map((f) => f.kind));
+  const extra = online.filter((o) => !known.has(o.kind) && o.start < duration);
+  return [...found, ...extra.map((o) => ({ ...o, end: Math.min(o.end, duration) }))];
+}
+
+/** The part that plays now, unless it is nearly over. */
+export function segmentAt(segments: readonly SkipSegment[], seconds: number): SkipSegment | null {
+  return segments.find((s) => seconds >= s.start && seconds < s.end - 2) ?? null;
 }

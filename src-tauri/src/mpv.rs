@@ -304,6 +304,11 @@ impl Core {
         Some(out)
     }
 
+    /// Shows the subtitles of a file on this computer.
+    pub fn add_subtitle_file(&self, path: &Path, name: &str) -> Result<(), String> {
+        self.command(&["sub-add", &path.to_string_lossy(), "select", name])
+    }
+
     /// Downloads an http(s) subtitle via libmpv and selects it as primary or secondary.
     pub fn add_subtitle(&self, url: &str, title: &str, lang: &str, second: bool) -> Result<(), String> {
         if !is_web_address(url) {

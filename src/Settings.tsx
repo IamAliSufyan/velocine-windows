@@ -1,7 +1,8 @@
+import { availableMonitors, type Monitor } from '@tauri-apps/api/window';
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api';
 import { CLOSE_BUTTON_OPTIONS } from './downloadsText';
-import { SKIP_STEPS } from './playerHelpers';
+import { SKIP_MODES, type SkipMode, SKIP_STEPS } from './playerHelpers';
 import { fileSize, THEMES } from './shell';
 import { UpdateRow, type UpdatesStore } from './Updates';
 
@@ -14,6 +15,9 @@ export function Settings(props: {
   autoNext: boolean;
   skipStep: number;
   subtitlesOn: boolean;
+  skipMode: SkipMode;
+  skipOnline: boolean;
+  fullscreenScreen: string;
   closeButton: api.CloseButtonPref;
   downloadFolder: string;
   version: string;
@@ -26,6 +30,9 @@ export function Settings(props: {
   onAutoNext: (on: boolean) => void;
   onSkipStep: (seconds: number) => void;
   onSubtitles: (on: boolean) => void;
+  onSkipMode: (mode: SkipMode) => void;
+  onSkipOnline: (on: boolean) => void;
+  onFullscreenScreen: (name: string) => void;
   onCloseButton: (value: api.CloseButtonPref) => void;
   onDownloadFolder: (folder: string) => void;
   onServer: (address: string) => void;
@@ -39,12 +46,14 @@ export function Settings(props: {
   const [choosingFolder, setChoosingFolder] = useState(false);
   const [switchNoAnim, setSwitchNoAnim] = useState(false);
   const [error, setError] = useState('');
+  const [screens, setScreens] = useState<Monitor[]>([]);
   const fail = (e: unknown) => setError(String(e));
   const readSize = () => void api.cacheSize().then(setSize, fail);
   const closeOption = CLOSE_BUTTON_OPTIONS.find((o) => o.value === props.closeButton) ?? CLOSE_BUTTON_OPTIONS[0];
 
   useEffect(() => {
     readSize();
+    availableMonitors().then(setScreens, () => {});
     if (props.signedIn) api.accountEmail().then((e) => setEmail(e ?? ''), () => {});
   }, []);
 
@@ -120,6 +129,71 @@ export function Settings(props: {
       <section>
         <h2>Playback</h2>
         <div class="card">
+          <div class="row dl-setting-stack">
+            <div>
+              <strong>Skip intro, recap and credits</strong>
+              <p class="note">Press Enter or click the button. By itself, only intros and recaps are skipped.</p>
+            </div>
+            <div class="dl-close-choices" role="radiogroup" aria-label="Skip intro, recap and credits">
+              {SKIP_MODES.map((m) => (
+                <button
+                  key={m.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={m.value === props.skipMode}
+                  class={`choice-btn dl-close-choice ${m.value === props.skipMode ? 'active' : ''}`}
+                  onClick={() => props.onSkipMode(m.value)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {props.skipMode !== 'off' && (
+            <div class="row">
+              <div>
+                <strong>Look up intro times online</strong>
+                <p class="note">When a file has no chapters, IntroDB is asked. It sees which episode plays, not your account.</p>
+              </div>
+              <button
+                type="button"
+                class="dl-switch-btn"
+                role="switch"
+                aria-label="Look up intro times online"
+                aria-checked={props.skipOnline}
+                onClick={(e) => {
+                  setSwitchNoAnim(e.detail === 0);
+                  props.onSkipOnline(!props.skipOnline);
+                }}
+              >
+                <span class={`switch-track ${props.skipOnline ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
+                  <span class="switch-knob" />
+                </span>
+              </button>
+            </div>
+          )}
+          {screens.length > 1 && (
+            <div class="row dl-setting-stack">
+              <div>
+                <strong>Full-screen monitor</strong>
+                <p class="note">Where a video opens when you go full screen.</p>
+              </div>
+              <div class="dl-close-choices" role="radiogroup" aria-label="Full-screen monitor">
+                {['', ...screens.map((m) => m.name ?? '').filter(Boolean)].map((name, n) => (
+                  <button
+                    key={name}
+                    type="button"
+                    role="radio"
+                    aria-checked={name === props.fullscreenScreen}
+                    class={`choice-btn dl-close-choice ${name === props.fullscreenScreen ? 'active' : ''}`}
+                    onClick={() => props.onFullscreenScreen(name)}
+                  >
+                    {name ? `Monitor ${n} (${screens[n - 1].size.width} × ${screens[n - 1].size.height})` : 'Where the window is'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div class="row">
             <div>
               <strong>Play the next episode by itself</strong>

@@ -44,6 +44,14 @@ pub struct LocalFile {
     pub guess: Guess,
 }
 
+/// Subtitle files that libmpv reads.
+pub fn is_subtitle(file_name: &str) -> bool {
+    Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["srt", "ass", "ssa", "vtt", "sub"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
 pub fn is_video(file_name: &str) -> bool {
     if file_name.is_empty() {
         return false;

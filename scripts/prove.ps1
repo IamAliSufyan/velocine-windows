@@ -10,7 +10,7 @@ $proof = Join-Path $root 'proof'
 New-Item -ItemType Directory -Force $proof | Out-Null
 if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution 1920 1080 -Force | Out-Null }
 
-$hosts = @('api.strem.io', 'v3-cinemeta.strem.io', 'link.stremio.com', 'images.metahub.space')
+$hosts = @('api.strem.io', 'v3-cinemeta.strem.io', 'link.stremio.com', 'images.metahub.space', 'api.introdb.app')
 $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
 $hostsMarker = '# velocine-test'
 $tempDir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }

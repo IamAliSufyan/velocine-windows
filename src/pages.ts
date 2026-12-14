@@ -38,24 +38,44 @@ export function pickHeroTitles(rows: readonly Row[], limit = 5): Title[] {
 export interface RowPrefs {
   order: string[];
   hidden: string[];
+  /** The user's own names, by the row's real title. */
+  names: Record<string, string>;
 }
 
 export function parseRowPrefs(raw: string | undefined | null): RowPrefs {
-  if (!raw) return { order: [], hidden: [] };
+  if (!raw) return { order: [], hidden: [], names: {} };
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object') return { order: [], hidden: [] };
+    if (!parsed || typeof parsed !== 'object') return { order: [], hidden: [], names: {} };
     const obj = parsed as Record<string, unknown>;
     const order = Array.isArray(obj.order) ? obj.order.filter((x): x is string => typeof x === 'string') : [];
     const hidden = Array.isArray(obj.hidden) ? obj.hidden.filter((x): x is string => typeof x === 'string') : [];
-    return { order: dedupeStrings(order), hidden: dedupeStrings(hidden) };
+    const names = Object.fromEntries(
+      Object.entries(obj.names && typeof obj.names === 'object' ? obj.names : {}).filter(
+        (e): e is [string, string] => typeof e[1] === 'string' && !!e[1].trim(),
+      ),
+    );
+    return { order: dedupeStrings(order), hidden: dedupeStrings(hidden), names };
   } catch {
-    return { order: [], hidden: [] };
+    return { order: [], hidden: [], names: {} };
   }
 }
 
 export function serializeRowPrefs(prefs: RowPrefs): string {
-  return JSON.stringify({ order: dedupeStrings(prefs.order), hidden: dedupeStrings(prefs.hidden) });
+  return JSON.stringify({ order: dedupeStrings(prefs.order), hidden: dedupeStrings(prefs.hidden), names: prefs.names });
+}
+
+export function rowName(prefs: RowPrefs, title: string): string {
+  return Object.prototype.hasOwnProperty.call(prefs.names, title) ? prefs.names[title] : title;
+}
+
+/** An empty name, or the real one, brings back the row's own title. */
+export function renameRowPref(prefs: RowPrefs, title: string, name: string): RowPrefs {
+  const names = { ...prefs.names };
+  const clean = name.trim();
+  if (clean && clean !== title) names[title] = clean;
+  else delete names[title];
+  return { ...prefs, names };
 }
 
 function dedupeStrings(list: readonly string[]): string[] {

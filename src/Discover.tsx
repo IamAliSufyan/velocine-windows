@@ -51,6 +51,16 @@ export function Discover(props: {
   const [selected, setSelected] = useState<api.Title | null>(null);
   const compact = prefs.discoverDensity === 'compact';
   const showPreview = prefs.discoverPreview !== 'off';
+  const gridLib = useMemo<LibraryActions>(
+    () => ({
+      ...lib,
+      preview: (title) => {
+        setSelected(title);
+        if (!showPreview) onPref('discoverPreview', 'on');
+      },
+    }),
+    [lib, showPreview, onPref],
+  );
 
   const reqSeq = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -348,7 +358,7 @@ export function Discover(props: {
                   <Card
                     key={titleKey(item)}
                     title={item}
-                    lib={lib}
+                    lib={gridLib}
                     compact={compact}
                     active={selected ? titleKey(selected) === titleKey(item) : false}
                     onOpen={(t) => onOpenTitle(t)}
@@ -406,7 +416,7 @@ export function Discover(props: {
   );
 }
 
-function PreviewDrawer(props: {
+export function PreviewDrawer(props: {
   title: api.Title;
   lib: LibraryActions;
   onOpen: () => void;

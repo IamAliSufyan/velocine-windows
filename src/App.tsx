@@ -1,4 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowLeft,
@@ -19,7 +20,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import type { LibraryActions } from './Card';
-import { Discover } from './Discover';
+import { Discover, PreviewDrawer } from './Discover';
 import { CloseDownloadsDialog, Downloads, type DownloadsStore, TopbarDownloadButton } from './Downloads';
 import {
   applyDownloadProgress,
@@ -37,7 +38,7 @@ import { type Command, Palette } from './Palette';
 import { Player } from './Player';
 import { SearchPage } from './SearchPage';
 import { Settings } from './Settings';
-import { normalizeSkipStep } from './playerHelpers';
+import { normalizeSkipMode, normalizeSkipStep } from './playerHelpers';
 import { canGoBack, canGoForward, current, move, newHistory, open, type Page, THEMES, themeById } from './shell';
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
@@ -85,11 +86,14 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   const [downloadsLoading, setDownloadsLoading] = useState(true);
   const [downloadsError, setDownloadsError] = useState('');
   const [askCloseOpen, setAskCloseOpen] = useState(false);
+  const [preview, setPreview] = useState<api.Title | null>(null);
+  const [dropping, setDropping] = useState(false);
 
   const autoUpdate = prefs.autoUpdate !== 'no';
   const updates = useUpdates(autoUpdate);
 
   const page = current(history);
+  useEffect(() => setPreview(null), [history.at, page]);
   const pageElement = useRef<HTMLElement>(null);
   const scrollMap = useRef<Map<number, number>>(new Map());
   const historyAtRef = useRef(history.at);
@@ -227,7 +231,9 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       const key = `file:${++playSeq.current}:${e.payload}`;
       setTimeout(() => setPlaying({ key, name: e.payload, startPlay: api.playFile }));
     });
-    return () => void Promise.all([focus, file]).then((stops) => stops.forEach((s) => s()));
+    const dropped = listen<string>('drop-message', (e) => toast(e.payload));
+    const dragging = getCurrentWebview().onDragDropEvent(({ payload }) => setDropping(payload.type === 'enter' || payload.type === 'over'));
+    return () => void Promise.all([focus, file, dropped, dragging]).then((stops) => stops.forEach((s) => s()));
   }, []);
 
   useEffect(() => {
@@ -277,6 +283,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         return;
       }
       if (e.key === 'Escape' && !playing && !palette) {
+        if (preview) {
+          setPreview(null);
+          return;
+        }
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && (page.name === 'title' || page.name === 'search') && canGoBack(history)) {
           step(-1);
@@ -309,7 +319,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       removeEventListener('mouseup', onMouse);
       removeEventListener('contextmenu', onMenu);
     };
-  }, [playing, palette, page.name, history, go, step]);
+  }, [playing, palette, preview, page.name, history, go, step]);
 
   // Restore saved scroll position when navigating Back / Forward, or scroll to top on new pages.
   useEffect(() => {
@@ -499,6 +509,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       inLibrary,
       watchedIds,
       onSignIn: () => go({ name: 'signin' }),
+      preview: setPreview,
       toggleLibrary: (title: api.Title) => {
         if (!signedIn) {
           toast('Sign in to save titles to your library.');
@@ -667,6 +678,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           downloads={downloadsStore}
           autoNext={prefs.autoNext !== 'no'}
           skipStep={normalizeSkipStep(prefs.skipStep)}
+          fullscreenScreen={prefs.fullscreenScreen}
+          skipMode={normalizeSkipMode(prefs.skipMode)}
           subtitlesOff={prefs.subtitles === 'off'}
           onPlay={(title, videoId, name, source, opts) =>
             playSource(title, videoId, name, source, false, opts)
@@ -820,6 +833,12 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             autoNext={prefs.autoNext !== 'no'}
             skipStep={normalizeSkipStep(prefs.skipStep)}
             subtitlesOn={prefs.subtitles !== 'off'}
+            skipMode={normalizeSkipMode(prefs.skipMode)}
+            onSkipMode={(mode) => updatePref('skipMode', mode)}
+            skipOnline={prefs.skipOnline !== 'no'}
+            onSkipOnline={(on) => updatePref('skipOnline', on ? 'yes' : 'no')}
+            fullscreenScreen={prefs.fullscreenScreen ?? ''}
+            onFullscreenScreen={(name) => updatePref('fullscreenScreen', name)}
             closeButton={normalizeCloseButtonPref(prefs.closeButton)}
             downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
@@ -862,7 +881,23 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
 
       {closeDialog}
 
+      {preview && (
+        <div class="floating-preview">
+          <PreviewDrawer
+            title={preview}
+            lib={lib}
+            onOpen={() => openTitle(preview)}
+            onPlay={() => openTitle(preview, { autoPlay: true })}
+            onHide={() => setPreview(null)}
+          />
+        </div>
+      )}
       <UpdateDialog updates={updates} />
+      {dropping && (
+        <div class="drop-veil" aria-hidden="true">
+          <strong>{playing ? 'Drop subtitles or another video' : 'Drop a video to play it'}</strong>
+        </div>
+      )}
       <ToastHost />
     </div>
   );

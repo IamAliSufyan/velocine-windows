@@ -317,6 +317,37 @@ pub fn file_name(file: &Path) -> String {
         .into_owned()
 }
 
+/// Opens a file that was dropped on the window or started from Explorer: a video plays, subtitles join the video.
+pub fn open_path(app: &AppHandle, path: PathBuf) {
+    let name = file_name(&path);
+    if !crate::local::is_subtitle(&name) {
+        app.state::<State>().set_file(path);
+        let _ = app.emit("open-file", name);
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let core = lock(&app.state::<State>().playing).as_ref().map(|p| p.player.core());
+        let message = match core.map(|c| c.add_subtitle_file(&path, &name)) {
+            None => "Play a video first, then drop its subtitles on it.".to_string(),
+            Some(Ok(())) => format!("Subtitles: {name}"),
+            Some(Err(_)) => format!("{name} could not be read."),
+        };
+        let _ = app.emit("drop-message", message);
+    });
+}
+
+/// What to do with dropped files: the first one that is a video or a subtitle file.
+pub fn dropped_file(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths
+        .iter()
+        .find(|p| {
+            let name = file_name(p);
+            p.is_file() && (crate::local::is_video(&name) || crate::local::is_subtitle(&name))
+        })
+        .cloned()
+}
+
 /// Runs work that waits (network, disk, the player) away from the threads that answer the page.
 pub(crate) async fn work<T: Send + 'static>(
     app: AppHandle,
@@ -442,6 +473,8 @@ pub async fn play_file(app: AppHandle) -> Result<(), String> {
     work(app, |app, s| {
         let ticket = s.play_request.next();
         let file = lock(&s.file).take().ok_or("There is no video to play")?;
+        crate::browse::find_file_match(app, &file);
+        let session = crate::browse::opened_session(s, &file);
         let path_str = file.to_string_lossy().into_owned();
         let media_title = player_tools::format_media_title(&file_name(&file), None, None);
         let source_kind = PlayingSource::Local(path_str.clone());
@@ -452,7 +485,7 @@ pub async fn play_file(app: AppHandle) -> Result<(), String> {
             &path_str,
             None,
             &BTreeMap::new(),
-            None,
+            session,
             source_kind,
             media_title,
             true,
@@ -1121,6 +1154,20 @@ mod tests {
 
     fn state() -> State {
         State::new(Store::open_in_memory().unwrap(), None, None)
+    }
+
+    #[test]
+    fn only_videos_and_subtitles_are_taken_from_a_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let (text, subs, video) = (make("notes.txt"), make("film.SRT"), make("film.mkv"));
+        assert_eq!(dropped_file(&[text.clone(), subs.clone(), video.clone()]), Some(subs));
+        assert_eq!(dropped_file(&[text, dir.path().to_path_buf(), video.clone()]), Some(video));
+        assert_eq!(dropped_file(&[dir.path().join("gone.mkv")]), None);
     }
 
     #[test]

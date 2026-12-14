@@ -916,3 +916,11 @@ kbd {
   .dl-source-row .source-card:active, .dl-offline-card:active, .dl-season-btn:active { transform: none; }
 }
 .update-notes { max-height: 180px; overflow-y: auto; white-space: pre-wrap; font-size: 13px; line-height: 19px; }
+input.edit-row-name { min-width: 0; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); font: inherit; user-select: text; }
+input.edit-row-name:hover { border-color: var(--line); }
+input.edit-row-name:focus { border-color: var(--accent); background: var(--surface); outline: none; }
+.floating-preview { position: fixed; z-index: 12; top: 60px; right: 22px; width: min(360px, calc(100vw - 44px)); max-height: calc(100vh - 82px); overflow-y: auto; border-radius: 12px; background: var(--bg); box-shadow: 0 20px 60px rgb(0 0 0 / .55); }
+.floating-preview .preview-drawer { position: static; }
+.skip-segment { position: absolute; z-index: 6; left: 20px; bottom: 92px; display: inline-flex; align-items: center; gap: 10px; text-transform: none; }
+.skip-segment kbd { padding: 0 6px; border: 1px solid rgb(255 255 255 / .35); border-radius: 4px; font: inherit; font-size: 11px; line-height: 17px; }
+.drop-veil { position: fixed; inset: 8px; z-index: 60; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in srgb, var(--bg) 82%, transparent); font-size: 20px; pointer-events: none; }

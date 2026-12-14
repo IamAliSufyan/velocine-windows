@@ -134,6 +134,14 @@ export interface Track {
   filename: string | null;
 }
 
+export interface SkipSegment {
+  kind: 'intro' | 'recap' | 'outro';
+  start: number;
+  end: number;
+}
+
+export const skipTimes = (videoId: string) => invoke<SkipSegment[]>('skip_times', { videoId });
+
 export interface Chapter {
   title: string;
   time: number;
@@ -346,6 +354,9 @@ export interface UpdateInfo {
   notes: string;
   ready: boolean;
 }
+
+export const taskbarButtons = (playing: boolean, paused: boolean, hasPrevious: boolean, hasNext: boolean) =>
+  invoke<void>('taskbar_buttons', { playing, paused, hasPrevious, hasNext });
 
 export const checkUpdate = (asked: boolean) => invoke<UpdateInfo | null>('check_update', { asked });
 export const downloadUpdate = () => invoke<void>('download_update');

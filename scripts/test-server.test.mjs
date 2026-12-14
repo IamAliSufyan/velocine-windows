@@ -72,7 +72,7 @@ describe('test-server', () => {
       'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
       '-keyout', keyPem, '-out', certPem, '-days', '1',
       '-subj', '/CN=api.strem.io',
-      '-addext', 'subjectAltName=DNS:api.strem.io,DNS:v3-cinemeta.strem.io,DNS:link.stremio.com,DNS:images.metahub.space,IP:127.0.0.1',
+      '-addext', 'subjectAltName=DNS:api.strem.io,DNS:v3-cinemeta.strem.io,DNS:link.stremio.com,DNS:images.metahub.space,DNS:api.introdb.app,IP:127.0.0.1',
     ], { stdio: 'pipe' });
     execFileSync('openssl', [
       'pkcs12', '-export', '-out', pfxFile,
