@@ -42,6 +42,7 @@ import { canGoBack, canGoForward, current, move, newHistory, open, type Page, TH
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
 import { toast, ToastHost } from './Toast';
+import { UpdateDialog, useUpdates } from './Updates';
 
 const TABS = [
   { name: 'home', label: 'Home', icon: House },
@@ -84,6 +85,9 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   const [downloadsLoading, setDownloadsLoading] = useState(true);
   const [downloadsError, setDownloadsError] = useState('');
   const [askCloseOpen, setAskCloseOpen] = useState(false);
+
+  const autoUpdate = prefs.autoUpdate !== 'no';
+  const updates = useUpdates(autoUpdate);
 
   const page = current(history);
   const pageElement = useRef<HTMLElement>(null);
@@ -819,6 +823,9 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             closeButton={normalizeCloseButtonPref(prefs.closeButton)}
             downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
+            autoUpdate={autoUpdate}
+            onAutoUpdate={(on) => updatePref('autoUpdate', on ? 'yes' : 'no')}
+            updates={updates}
             server={prefs.server}
             online={online}
             onTheme={pickTheme}
@@ -855,6 +862,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
 
       {closeDialog}
 
+      <UpdateDialog updates={updates} />
       <ToastHost />
     </div>
   );

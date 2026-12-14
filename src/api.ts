@@ -340,3 +340,13 @@ export const onDownloads = (callback: (updates: DownloadProgress[]) => void) =>
   listen<DownloadProgress[]>('downloads', ({ payload }) => callback(payload));
 export const onAskClose = (callback: () => void) =>
   listen<void>('ask-close', () => callback());
+
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+  ready: boolean;
+}
+
+export const checkUpdate = (asked: boolean) => invoke<UpdateInfo | null>('check_update', { asked });
+export const downloadUpdate = () => invoke<void>('download_update');
+export const installUpdate = () => invoke<void>('install_update');

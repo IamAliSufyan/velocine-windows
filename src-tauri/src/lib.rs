@@ -11,10 +11,11 @@ mod video_window;
 mod download_plan;
 mod downloads;
 mod tray;
+mod updates;
 
 use commands::State;
 use store::Store;
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -30,6 +31,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&folder)?;
@@ -37,6 +39,7 @@ pub fn run() {
             let arguments: Vec<String> = std::env::args().collect();
             let file = commands::file_argument(&arguments, &std::env::current_dir().unwrap_or_default());
             app.manage(State::new(store, secret::load(), file));
+            app.manage(updates::Updates::default());
             downloads::on_startup(app.handle());
             Ok(())
         })
@@ -113,7 +116,15 @@ pub fn run() {
             downloads::play_download,
             tray::close_to_tray,
             tray::quit_app,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("Velocine could not start");
+        .build(tauri::generate_context!())
+        .expect("Velocine could not start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                updates::on_exit(app);
+            }
+        });
 }

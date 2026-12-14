@@ -3,6 +3,7 @@ import * as api from './api';
 import { CLOSE_BUTTON_OPTIONS } from './downloadsText';
 import { SKIP_STEPS } from './playerHelpers';
 import { fileSize, THEMES } from './shell';
+import { UpdateRow, type UpdatesStore } from './Updates';
 
 const LOCAL_SERVER = 'http://127.0.0.1:11470/';
 
@@ -16,6 +17,8 @@ export function Settings(props: {
   closeButton: api.CloseButtonPref;
   downloadFolder: string;
   version: string;
+  autoUpdate: boolean;
+  updates: UpdatesStore;
   server: string | undefined;
   online: boolean | null;
   onTheme: (id: string) => void;
@@ -26,6 +29,7 @@ export function Settings(props: {
   onCloseButton: (value: api.CloseButtonPref) => void;
   onDownloadFolder: (folder: string) => void;
   onServer: (address: string) => void;
+  onAutoUpdate: (on: boolean) => void;
   onSignIn: () => void;
   onSignedOut: () => void;
 }) {
@@ -253,11 +257,27 @@ export function Settings(props: {
       <section>
         <h2>About</h2>
         <div class="card">
+          <UpdateRow version={props.version} updates={props.updates} />
           <div class="row">
             <div>
-              <strong>Velocine {props.version}</strong>
-              <p class="note">An independent app. Not made or endorsed by Stremio. Video is played by libmpv.</p>
+              <strong>Automatic updates</strong>
+              <p class="note">New versions install when you close Velocine. When off, you're asked first.</p>
             </div>
+            <button
+              type="button"
+              class="dl-switch-btn"
+              role="switch"
+              aria-label="Automatic updates"
+              aria-checked={props.autoUpdate}
+              onClick={(e) => {
+                setSwitchNoAnim(e.detail === 0);
+                props.onAutoUpdate(!props.autoUpdate);
+              }}
+            >
+              <span class={`switch-track ${props.autoUpdate ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
+                <span class="switch-knob" />
+              </span>
+            </button>
           </div>
         </div>
       </section>

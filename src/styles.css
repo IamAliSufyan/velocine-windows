@@ -915,3 +915,4 @@ kbd {
   .dl-group-row:active, .dl-switch-btn:active,
   .dl-source-row .source-card:active, .dl-offline-card:active, .dl-season-btn:active { transform: none; }
 }
+.update-notes { max-height: 180px; overflow-y: auto; white-space: pre-wrap; font-size: 13px; line-height: 19px; }
