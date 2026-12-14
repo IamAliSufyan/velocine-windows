@@ -467,7 +467,7 @@ await step('downloaded file from everywhere', async () => {
   expect('a source of a downloaded episode plays the file', !(await streams()));
   await leave();
   await playPeer(1);
-  await playing('E1');
+  await until('E1', async () => (await page.run(`document.querySelector('.player .name')?.innerText.includes('E1')`)) && (await page.seconds()) >= 1, 40);
   expect('the episode before it comes from the server', await streams());
   await page.key('e', 69);
   await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 2`));
