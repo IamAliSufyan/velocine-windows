@@ -46,6 +46,7 @@ export interface DownloadsStore {
   reveal: (id: string) => Promise<void>;
   openFolder: () => Promise<void>;
   play: (item: api.DownloadItem) => void;
+  add: (title: api.Title, video: api.Video | null, source: api.StreamItem) => Promise<'added' | 'existing' | 'error'>;
 }
 
 type VisibleRow =

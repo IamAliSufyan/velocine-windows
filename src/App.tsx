@@ -23,6 +23,7 @@ import { Discover } from './Discover';
 import { CloseDownloadsDialog, Downloads, type DownloadsStore, TopbarDownloadButton } from './Downloads';
 import {
   applyDownloadProgress,
+  findSourceDownload,
   formatBadgeCount,
   formatDownloadMediaTitle,
   normalizeCloseButtonPref,
@@ -457,6 +458,21 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         }
       },
       play: playDownload,
+      add: async (title: api.Title, video: api.Video | null, source: api.StreamItem) => {
+        const videoId = video?.id ?? title.id;
+        if (findSourceDownload(downloadItemsRef.current, title.id, videoId, source)) return 'existing';
+        try {
+          const added = await api.downloadAdd(title, video, source);
+          downloadItemsRef.current = [added, ...downloadItemsRef.current];
+          setDownloadItems(downloadItemsRef.current);
+          refreshDownloads();
+          return 'added';
+        } catch (err) {
+          toast(friendlyError(err, 'Try again in a moment.'));
+          refreshDownloads();
+          return 'error';
+        }
+      },
     }),
     [downloadItems, downloadSummary, downloadsLoading, downloadsError, refreshDownloads, playDownload],
   );
@@ -523,6 +539,24 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       { name: 'Open Settings', run: () => go({ name: 'settings' }) },
       { name: narrow ? 'Expand the side bar' : 'Collapse the side bar', run: toggleRail },
       {
+        name: 'Pause all downloads',
+        run: () =>
+          void downloadsStore.pause(
+            downloadItems
+              .filter((item) => item.state === 'running' || item.state === 'queued')
+              .map((item) => item.id),
+          ),
+      },
+      {
+        name: 'Resume all downloads',
+        run: () =>
+          void downloadsStore.resume(
+            downloadItems
+              .filter((item) => item.state === 'paused' || item.state === 'failed')
+              .map((item) => item.id),
+          ),
+      },
+      {
         name: prefs.hero === 'off' ? 'Show Home featured banner' : 'Hide Home featured banner',
         run: () => updatePref('hero', prefs.hero === 'off' ? 'on' : 'off'),
       },
@@ -532,7 +566,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         : { name: 'Sign in', run: () => go({ name: 'signin' }) },
       { name: 'Close Velocine', run: () => void win.close() },
     ],
-    [narrow, signedIn, prefs.hero, go, toggleRail, pickTheme, accountChanged, updatePref],
+    [narrow, signedIn, prefs.hero, go, toggleRail, pickTheme, accountChanged, updatePref, downloadsStore, downloadItems],
   );
 
   // Closing to the tray ends the video.
@@ -614,6 +648,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           name={playing.name}
           startPlay={playing.startPlay}
           what={playing.what}
+          downloads={downloadsStore}
           autoNext={prefs.autoNext !== 'no'}
           onPlay={(title, videoId, name, source, opts) =>
             playSource(title, videoId, name, source, false, opts)
@@ -716,6 +751,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             onLibraryChanged={refreshLibrary}
             onOpenTitle={(t) => openTitle(t)}
             onPlayLocal={playLocal}
+            downloads={downloadsStore}
           />
         )}
         {page.name === 'downloads' && (

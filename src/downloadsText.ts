@@ -607,6 +607,24 @@ export interface DownloadedCardMeta {
   fileLine: string;
 }
 
+export interface DownloadedPosterItem {
+  title: Title;
+  item: DownloadItem;
+}
+
+/** Returns one newest finished download per title for the Library's poster grid. */
+export function downloadedPosterItems(items: readonly DownloadItem[]): DownloadedPosterItem[] {
+  const newest = new Map<string, DownloadItem>();
+  for (const item of items) {
+    if (item.state !== 'done') continue;
+    const previous = newest.get(item.title.id);
+    if (!previous || item.addedAt > previous.addedAt) newest.set(item.title.id, item);
+  }
+  return [...newest.values()]
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .map((item) => ({ title: item.title, item }));
+}
+
 const SOURCE_STATE_PRIORITY: Record<Exclude<DownloadItem['state'], 'failed'>, number> = {
   done: 0,
   running: 1,

@@ -14,6 +14,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Card, CardSkeleton, type LibraryActions } from './Card';
+import type { DownloadsStore } from './Downloads';
+import { downloadedPosterItems } from './downloadsText';
 import {
   applyFilter,
   availableDecades,
@@ -38,7 +40,7 @@ import {
 import { fileSize } from './shell';
 import { toast } from './Toast';
 
-type LibraryTab = 'all' | 'movie' | 'series' | 'local';
+type LibraryTab = 'all' | 'movie' | 'series' | 'downloaded' | 'local';
 
 const RATING_OPTIONS = [
   { value: '0', label: 'Any rating' },
@@ -59,8 +61,9 @@ export function Library(props: {
   onLibraryChanged: () => void;
   onOpenTitle: (t: api.Title) => void;
   onPlayLocal: (entry: api.LocalEntry) => void;
+  downloads: DownloadsStore;
 }) {
-  const { lib, onLibraryChanged, onOpenTitle, onPlayLocal } = props;
+  const { lib, onLibraryChanged, onOpenTitle, onPlayLocal, downloads } = props;
   const [tab, setTab] = useState<LibraryTab>(lib.signedIn ? 'all' : 'local');
   const [entries, setEntries] = useState<api.LibraryEntry[]>([]);
   const [libLoading, setLibLoading] = useState(lib.signedIn);
@@ -182,6 +185,7 @@ export function Library(props: {
 
   const movieCount = useMemo(() => entries.filter((e) => e.type === 'movie').length, [entries]);
   const seriesCount = useMemo(() => entries.filter((e) => e.type === 'series').length, [entries]);
+  const downloaded = useMemo(() => downloadedPosterItems(downloads.items), [downloads.items]);
 
   const tabEntries = useMemo(() => {
     if (tab === 'movie') return entries.filter((e) => e.type === 'movie');
@@ -347,6 +351,7 @@ export function Library(props: {
             ['all', 'All', entries.length],
             ['movie', 'Movies', movieCount],
             ['series', 'Series', seriesCount],
+            ['downloaded', 'Downloaded', downloaded.length],
             ['local', 'Local files', locals.length],
           ] as const).map(([id, label, count]) => (
             <button
@@ -370,7 +375,23 @@ export function Library(props: {
         )}
       </div>
 
-      {tab !== 'local' ? (
+      {tab === 'downloaded' ? (
+        downloaded.length > 0 ? (
+          <div class="poster-grid">
+            {downloaded.map(({ title, item }) => (
+              <Card
+                key={`downloaded:${title.id}`}
+                title={title}
+                lib={lib}
+                onOpen={onOpenTitle}
+                onClick={() => title.type === 'series' ? onOpenTitle(title) : downloads.play(item)}
+              />
+            ))}
+          </div>
+        ) : (
+          <p class="note">Finished downloads will appear here.</p>
+        )
+      ) : tab !== 'local' ? (
         !lib.signedIn ? (
           <div class="empty compact-empty">
             <h2>Sign in to see your library</h2>
