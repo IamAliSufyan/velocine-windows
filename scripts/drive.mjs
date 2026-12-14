@@ -382,7 +382,8 @@ const openSeries = async () => {
   await page.key('Enter', 13);
   await until('the episodes', () => page.run(`document.querySelectorAll('.episode-hit').length >= 6`));
 };
-const visible = () => execFileSync('pwsh', ['-NoProfile', '-Command', "@(Get-Process velocine-windows | Where-Object MainWindowHandle -ne 0).Count"]).toString().trim() !== '0';
+// By title: Windows also counts a helper window of Tauri that nobody sees as the app's main window.
+const visible = () => execFileSync('pwsh', ['-NoProfile', '-Command', `$w = Add-Type -PassThru -Name W -Namespace V -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);'; $w::IsWindowVisible($w::FindWindow([NullString]::Value, 'Velocine'))`]).toString().trim() === 'True';
 const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
 await step('start over', async () => {
   await page.key(',', 188, CTRL);
@@ -419,15 +420,14 @@ await step('download an episode', async () => {
   await sleep(3000);
   picture('31-download-source');
   await page.key('4', 52, CTRL);
-  await until('the downloads', () => has('.dl-group-row'));
-  await page.click('.dl-group-row');
-  await press('.dl-child-row', 'Pause');
-  await until('the pause', () => has('.dl-child-row.dl-state-paused'));
+  await until('the downloads', () => has('.dl-row'));
+  await press('.dl-row', 'Pause');
+  await until('the pause', () => has('.dl-row.dl-state-paused'));
   picture('32-download-paused');
-  await press('.dl-child-row', 'Resume');
-  await until('the download to go on', () => has('.dl-child-row.dl-state-running'));
+  await press('.dl-row', 'Resume');
+  await until('the download to go on', () => has('.dl-row.dl-state-running'));
   await slow(false);
-  await until('the download to finish', () => has('.dl-child-row.dl-state-done'), 60);
+  await until('the download to finish', () => has('.dl-row.dl-state-done'), 60);
   const folder = await page.run(`document.querySelector('.dl-folder').title`);
   const size = statSync(join(import.meta.dirname, 'media/test-tracks.mkv')).size;
   const files = filesIn(folder);
@@ -437,7 +437,7 @@ await step('download an episode', async () => {
   picture('33-download-done');
 });
 await step('play the downloaded file', async () => {
-  await press('.dl-child-row', 'Play');
+  await press('.dl-row', 'Play');
   await playing('E2');
   await until('the picture', async () => (await page.seconds()) >= 2);
   await page.wakeMouse();
@@ -463,6 +463,7 @@ await step('download a season', async () => {
 await step('close question and tray', async () => {
   await page.click('.caption .close');
   await until('the close question', () => has('.dl-close-dialog'));
+  expect('the window is found before it goes to the tray', visible());
   picture('37-close-question');
   await press('.dl-close-dialog', 'Keep downloading in the tray');
   await until('the window to go away', () => !visible());
