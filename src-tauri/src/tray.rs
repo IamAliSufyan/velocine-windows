@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn progress_ring_draws_clockwise_and_keeps_center() {
         let size = 32u32;
-        let base = vec![0u8, 0, 0, 255].repeat((size * size) as usize);
+        let base = [0u8, 0, 0, 255].repeat((size * size) as usize);
         let px = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
             let i = (y * size as usize + x) * 4;
             [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]

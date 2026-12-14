@@ -481,7 +481,7 @@ mod tests {
             // Corner pixel is transparent; some interior pixels are solid white.
             assert_eq!(&pixels[0..4], &[0, 0, 0, 0]);
             let mut solid = 0usize;
-            for px in pixels.chunks_exact(4) {
+            for px in pixels.as_chunks::<4>().0 {
                 if px[3] > 0 {
                     assert_eq!(&px[0..3], &[255, 255, 255]);
                 }
@@ -494,7 +494,7 @@ mod tests {
 
         // Sloped triangle edges produce intermediate alpha values.
         let play = glyph_bgra(Glyph::Play);
-        assert!(play.chunks_exact(4).any(|px| px[3] > 0 && px[3] < 255));
+        assert!(play.as_chunks::<4>().0.iter().any(|px| px[3] > 0 && px[3] < 255));
 
         // Previous is the horizontal mirror of Next.
         let prev = glyph_bgra(Glyph::Previous);
