@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { StreamItem } from './sources';
 
 export type { StreamItem } from './sources';
@@ -171,3 +172,82 @@ export const togglePause = () => invoke<void>('toggle_pause');
 export const seekBy = (seconds: number) => invoke<void>('seek_by', { seconds });
 export const seekTo = (seconds: number) => invoke<void>('seek_to', { seconds });
 export const setVolume = (percent: number) => invoke<void>('set_volume', { percent });
+
+export type DownloadState = 'queued' | 'running' | 'paused' | 'done' | 'failed';
+export type CloseButtonPref = 'ask' | 'tray' | 'quit';
+
+export interface DownloadItem {
+  id: string;
+  title: Title;
+  videoId: string;
+  season: number | null;
+  episode: number | null;
+  episodeName: string | null;
+  source: StreamItem;
+  filePath: string;
+  fileName: string;
+  size: number | null;
+  done: number;
+  state: DownloadState;
+  error: string | null;
+  addedAt: number;
+  speed: number;
+  secondsLeft: number | null;
+}
+
+export interface DownloadProgress {
+  id: string;
+  state: DownloadState;
+  done: number;
+  size: number | null;
+  speed: number;
+  secondsLeft: number | null;
+  error: string | null;
+}
+
+export interface DownloadsSummary {
+  usedBytes: number;
+  freeBytes: number | null;
+  folder: string;
+}
+
+export interface DownloadsResponse {
+  items: DownloadItem[];
+  summary: DownloadsSummary;
+}
+
+export interface SeasonPick {
+  video: Video;
+  source: StreamItem;
+}
+
+export interface SeasonPlan {
+  picks: SeasonPick[];
+  missing: Video[];
+  have: Video[];
+  totalGb: number;
+  unknownSizes: number;
+}
+
+export const downloadAdd = (title: Title, video: Video | null, source: StreamItem) =>
+  invoke<DownloadItem>('download_add', { title, video, source });
+export const downloadSeason = (title: Title, season: number) =>
+  invoke<SeasonPlan>('download_season', { title, season });
+export const downloadSeasonStart = (title: Title, picks: SeasonPick[]) =>
+  invoke<DownloadItem[]>('download_season_start', { title, picks });
+export const downloads = () => invoke<DownloadsResponse>('downloads');
+export const downloadPause = (ids: string[]) => invoke<void>('download_pause', { ids });
+export const downloadResume = (ids: string[]) => invoke<void>('download_resume', { ids });
+export const downloadRemove = (ids: string[], deleteFile: boolean) =>
+  invoke<void>('download_remove', { ids, deleteFile });
+export const downloadClearDone = () => invoke<void>('download_clear_done');
+export const downloadReveal = (id: string) => invoke<void>('download_reveal', { id });
+export const downloadFolderOpen = () => invoke<void>('download_folder_open');
+export const downloadFolderChoose = () => invoke<string | null>('download_folder_choose');
+export const playDownload = (id: string) => invoke<void>('play_download', { id });
+export const closeToTray = () => invoke<void>('close_to_tray');
+export const quitApp = () => invoke<void>('quit_app');
+export const onDownloads = (callback: (updates: DownloadProgress[]) => void) =>
+  listen<DownloadProgress[]>('downloads', ({ payload }) => callback(payload));
+export const onAskClose = (callback: () => void) =>
+  listen<void>('ask-close', () => callback());

@@ -11,6 +11,7 @@ use super::addon::Addon;
 use super::{str_field, url_encode};
 
 const STREAM_TIMEOUT: Duration = Duration::from_secs(15);
+const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const HEAVY_GB: f64 = 25.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -234,6 +235,27 @@ pub fn with_file_idx(mut playable: Playable, file_idx: i32) -> Playable {
         }
     }
     playable
+}
+
+/// Resolves a source to a ready-to-fetch Playable URL, posting the torrent create request when needed.
+pub fn resolve_playable(source: &StreamItem, server: &str) -> Result<Playable, String> {
+    let mut playable = playable_url(source, server)
+        .ok_or_else(|| "This source can't be opened.".to_string())?;
+    if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
+        let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
+            format!("Could not start the stream ({e}). Check that the streaming server is running.")
+        })?;
+        if source.file_idx < 0 {
+            let idx = res
+                .get("guessedFileIdx")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|&n| n >= 0)
+                .unwrap_or(0);
+            playable = with_file_idx(playable, idx);
+        }
+    }
+    Ok(playable)
 }
 
 /// Asks every stream addon at once (15 s timeout), reporting as each answers while keeping addon order.

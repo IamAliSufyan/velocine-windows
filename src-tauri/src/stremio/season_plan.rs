@@ -1,15 +1,13 @@
-#![allow(dead_code)] // the player and downloads use it next
-
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::account::parse_iso_ms;
 use super::meta::{MetaDetail, Video};
 use super::streams::StreamItem;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pick {
     pub video: Video,

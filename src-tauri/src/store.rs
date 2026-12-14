@@ -6,9 +6,59 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::stremio::meta::MetaItem;
+use crate::stremio::streams::StreamItem;
 
 const MAX_CACHE_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadState {
+    Queued,
+    Running,
+    Paused,
+    Done,
+    Failed,
+}
+
+impl DownloadState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "running" => Self::Running,
+            "paused" => Self::Paused,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            _ => Self::Queued,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadRow {
+    pub id: String,
+    pub title: MetaItem,
+    pub video_id: String,
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    pub episode_name: Option<String>,
+    pub source: StreamItem,
+    pub file_path: String,
+    pub size: Option<u64>,
+    pub done: u64,
+    pub state: DownloadState,
+    pub error: Option<String>,
+    pub added_at: i64,
+}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -34,7 +84,7 @@ impl Store {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(db_err)?;
 
-        if version < SCHEMA_VERSION {
+        if version < 1 {
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS cache (
                     key TEXT PRIMARY KEY,
@@ -54,6 +104,28 @@ impl Store {
                     used_at INTEGER NOT NULL
                 );
                 PRAGMA user_version = 1;",
+            )
+            .map_err(db_err)?;
+        }
+
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS downloads (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    video_id TEXT NOT NULL,
+                    season INTEGER,
+                    episode INTEGER,
+                    episode_name TEXT,
+                    source TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    size INTEGER,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    state TEXT NOT NULL,
+                    error TEXT,
+                    added_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 2;",
             )
             .map_err(db_err)?;
         }
@@ -228,11 +300,165 @@ impl Store {
         Ok(())
     }
 
+    pub fn insert_download(&self, row: &DownloadRow) -> Result<(), String> {
+        let title_json = serde_json::to_string(&row.title).map_err(|_| "Failed to encode title".to_string())?;
+        let source_json = serde_json::to_string(&row.source).map_err(|_| "Failed to encode source".to_string())?;
+        let size = row.size.map(|n| n as i64);
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO downloads (id, title, video_id, season, episode, episode_name, source, file_path, size, done, state, error, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                row.id,
+                title_json,
+                row.video_id,
+                row.season,
+                row.episode,
+                row.episode_name,
+                source_json,
+                row.file_path,
+                size,
+                row.done as i64,
+                row.state.as_str(),
+                row.error,
+                row.added_at,
+            ],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn list_downloads(&self) -> Vec<DownloadRow> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, title, video_id, season, episode, episode_name, source, file_path, size, done, state, error, added_at
+             FROM downloads ORDER BY added_at ASC, id ASC",
+        ) else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], read_download_row) else {
+            return Vec::new();
+        };
+        rows.flatten().flatten().collect()
+    }
+
+    pub fn get_download(&self, id: &str) -> Option<DownloadRow> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT id, title, video_id, season, episode, episode_name, source, file_path, size, done, state, error, added_at
+             FROM downloads WHERE id = ?1",
+            params![id],
+            read_download_row,
+        )
+        .optional()
+        .ok()?
+        .flatten()
+    }
+
+    pub fn update_download_progress(&self, id: &str, done: u64, size: Option<u64>) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE downloads SET done = ?2, size = COALESCE(?3, size) WHERE id = ?1",
+            params![id, done as i64, size.map(|n| n as i64)],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn update_download_state(
+        &self,
+        id: &str,
+        state: DownloadState,
+        done: u64,
+        size: Option<u64>,
+        error: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE downloads SET state = ?2, done = ?3, size = COALESCE(?4, size), error = ?5 WHERE id = ?1",
+            params![id, state.as_str(), done as i64, size.map(|n| n as i64), error],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn update_download_path(&self, id: &str, file_path: &str) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE downloads SET file_path = ?2 WHERE id = ?1",
+            params![id, file_path],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn delete_downloads(&self, ids: &[String]) -> Result<(), String> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(db_err)?;
+        {
+            let mut stmt = tx
+                .prepare_cached("DELETE FROM downloads WHERE id = ?1")
+                .map_err(db_err)?;
+            for id in ids {
+                stmt.execute(params![id]).map_err(db_err)?;
+            }
+        }
+        tx.commit().map_err(db_err)
+    }
+
+    pub fn clear_done_downloads(&self) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM downloads WHERE state = 'done'", [])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Converts rows that were running before a restart back to queued so they resume.
+    pub fn requeue_running_downloads(&self) -> Result<usize, String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE downloads SET state = 'queued' WHERE state = 'running'",
+            [],
+        )
+        .map_err(db_err)
+    }
+
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
         self.conn
             .lock()
             .map_err(|_| "Store lock poisoned".to_string())
     }
+}
+
+fn read_download_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<DownloadRow>> {
+    let title_raw: String = r.get(1)?;
+    let source_raw: String = r.get(6)?;
+    let Ok(title) = serde_json::from_str::<MetaItem>(&title_raw) else {
+        return Ok(None);
+    };
+    let Ok(source) = serde_json::from_str::<StreamItem>(&source_raw) else {
+        return Ok(None);
+    };
+    let size: Option<i64> = r.get(8)?;
+    let done: i64 = r.get(9)?;
+    let state: String = r.get(10)?;
+    Ok(Some(DownloadRow {
+        id: r.get(0)?,
+        title,
+        video_id: r.get(2)?,
+        season: r.get(3)?,
+        episode: r.get(4)?,
+        episode_name: r.get(5)?,
+        source,
+        file_path: r.get(7)?,
+        size: size.map(|n| n.max(0) as u64),
+        done: done.max(0) as u64,
+        state: DownloadState::parse(&state),
+        error: r.get(11)?,
+        added_at: r.get(12)?,
+    }))
 }
 
 fn cache_size_bytes(conn: &Connection) -> u64 {
@@ -334,5 +560,57 @@ mod tests {
         assert_eq!(reopened.recent_searches(5), vec!["Carmencita"]);
         assert!(reopened.get_stale("fresh").is_some());
         assert!(reopened.get_stale("expired").is_none());
+    }
+
+    #[test]
+    fn downloads_survive_restart_and_requeue_running() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("downloads.db");
+        let title = MetaItem {
+            id: "tt0013442".into(),
+            kind: "movie".into(),
+            name: "Nosferatu".into(),
+            release_info: Some("1922".into()),
+            ..MetaItem::default()
+        };
+        let source = StreamItem::parse(
+            &json!({"name": "Direct", "url": "https://cdn.example.com/nosferatu.mkv"}),
+            "Addon",
+        );
+
+        let make_row = |id: &str, state: DownloadState, added_at: i64| DownloadRow {
+            id: id.into(),
+            title: title.clone(),
+            video_id: title.id.clone(),
+            season: None,
+            episode: None,
+            episode_name: None,
+            source: source.clone(),
+            file_path: format!("Nosferatu (1922)-{id}.mkv"),
+            size: Some(1_000),
+            done: 250,
+            state,
+            error: None,
+            added_at,
+        };
+
+        {
+            let store = Store::open(&path).expect("open 1");
+            store.insert_download(&make_row("d1", DownloadState::Running, 10)).expect("d1");
+            store.insert_download(&make_row("d2", DownloadState::Paused, 20)).expect("d2");
+            store.insert_download(&make_row("d3", DownloadState::Done, 30)).expect("d3");
+        }
+
+        let reopened = Store::open(&path).expect("open 2");
+        assert_eq!(reopened.requeue_running_downloads().expect("requeue"), 1);
+        let rows = reopened.list_downloads();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].state, DownloadState::Queued);
+        assert_eq!(rows[0].done, 250);
+        assert_eq!(rows[1].state, DownloadState::Paused);
+        assert_eq!(rows[2].state, DownloadState::Done);
+
+        reopened.clear_done_downloads().expect("clear done");
+        assert_eq!(reopened.list_downloads().len(), 2);
     }
 }

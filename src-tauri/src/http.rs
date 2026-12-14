@@ -1,10 +1,20 @@
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+// Long enough for a slow torrent, short enough that a pause doesn't wait long.
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(crate) struct DownloadError {
+    pub(crate) retryable: bool,
+    pub(crate) message: String,
+}
 
 fn agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
@@ -52,6 +62,47 @@ pub(crate) fn status_ok(url: &str, timeout: Duration) -> bool {
             .call(),
         Ok(resp) if resp.status().as_u16() == 200
     )
+}
+
+/// Opens a streaming GET request for downloads: connect/header/read timeouts, no whole-transfer timeout.
+pub(crate) fn download_get(
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    range_start: u64,
+) -> Result<ureq::http::Response<ureq::Body>, DownloadError> {
+    let mut req = agent()
+        .get(url)
+        .config()
+        .http_status_as_error(false)
+        .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(DOWNLOAD_RESPONSE_TIMEOUT))
+        .timeout_per_read(Some(DOWNLOAD_READ_TIMEOUT))
+        .timeout_global(None)
+        .timeout_recv_body(None)
+        .build();
+    for (k, v) in headers {
+        if range_start > 0 && k.eq_ignore_ascii_case("range") {
+            continue;
+        }
+        req = req.header(k.as_str(), v.as_str());
+    }
+    if range_start > 0 {
+        req = req.header("Range", format!("bytes={range_start}-"));
+    }
+    req.call().map_err(|err| {
+        let retryable = matches!(
+            err,
+            ureq::Error::Timeout(_)
+                | ureq::Error::ConnectionFailed
+                | ureq::Error::BodyStalled
+                | ureq::Error::Io(_)
+                | ureq::Error::HostNotFound
+        );
+        DownloadError {
+            retryable,
+            message: safe_error(err),
+        }
+    })
 }
 
 fn read_json(resp: ureq::http::Response<ureq::Body>) -> Result<Value, String> {

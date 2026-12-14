@@ -7,6 +7,9 @@ mod secret;
 mod store;
 mod stremio;
 mod video_window;
+mod download_plan;
+mod downloads;
+mod tray;
 
 use commands::State;
 use store::Store;
@@ -16,10 +19,7 @@ pub fn run() {
     tauri::Builder::default()
         // Opening a second video while the app runs hands it to the app that is already open.
         .plugin(tauri_plugin_single_instance::init(|app, arguments, folder| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            tray::show_from_tray(app);
             if let Some(file) = commands::file_argument(&arguments, folder.as_ref()) {
                 let name = commands::file_name(&file);
                 app.state::<State>().set_file(file);
@@ -28,6 +28,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&folder)?;
@@ -35,16 +36,15 @@ pub fn run() {
             let arguments: Vec<String> = std::env::args().collect();
             let file = commands::file_argument(&arguments, &std::env::current_dir().unwrap_or_default());
             app.manage(State::new(store, secret::load(), file));
+            downloads::on_startup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(size) => {
                 commands::resize_video(&window.state::<State>(), size.width, size.height);
             }
-            WindowEvent::CloseRequested { api, .. } if commands::is_playing(&window.state::<State>()) => {
-                api.prevent_close();
-                let _ = window.hide();
-                commands::stop_and_exit(window.app_handle().clone());
+            WindowEvent::CloseRequested { api, .. } => {
+                tray::on_close_requested(window, api);
             }
             _ => {}
         })
@@ -90,6 +90,20 @@ pub fn run() {
             commands::seek_by,
             commands::seek_to,
             commands::set_volume,
+            downloads::download_add,
+            downloads::download_season,
+            downloads::download_season_start,
+            downloads::downloads,
+            downloads::download_pause,
+            downloads::download_resume,
+            downloads::download_remove,
+            downloads::download_clear_done,
+            downloads::download_reveal,
+            downloads::download_folder_open,
+            downloads::download_folder_choose,
+            downloads::play_download,
+            tray::close_to_tray,
+            tray::quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("Velocine could not start");

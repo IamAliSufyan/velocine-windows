@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::json;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -27,7 +27,6 @@ pub(crate) const ADDON_TIMEOUT: Duration = Duration::from_secs(6);
 pub(crate) const MINUTE: i64 = 60_000;
 pub(crate) const DAY: i64 = 24 * 60 * MINUTE;
 
-const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
 const SAVE_EVERY_S: u64 = 120;
 const MIN_SAVE_POSITION_S: u64 = 10;
 
@@ -94,6 +93,7 @@ pub struct State {
     file: Mutex<Option<PathBuf>>,
     playing: Mutex<Option<Playing>>,
     pub(crate) library_write: Mutex<()>,
+    pub(crate) downloads: crate::downloads::DownloadManager,
 }
 
 /// A panic elsewhere must not lock the user out, so a poisoned lock is used as it is.
@@ -109,6 +109,7 @@ impl State {
             file: Mutex::new(file),
             playing: Mutex::new(None),
             library_write: Mutex::new(()),
+            downloads: crate::downloads::DownloadManager::new(),
         }
     }
 
@@ -203,7 +204,7 @@ impl State {
         self.store.clear_cache().map(drop)
     }
 
-    fn server(&self) -> String {
+    pub(crate) fn server(&self) -> String {
         self.store.get_pref("server").unwrap_or_else(|| server::LOCAL.into())
     }
 }
@@ -354,22 +355,7 @@ pub async fn play_source(
         if title.name.is_empty() && !name.is_empty() {
             title.name = name;
         }
-        let mut playable = streams::playable_url(&source, &s.server())
-            .ok_or_else(|| "This source can't be played.".to_string())?;
-        if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
-            let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
-                format!("Could not start the stream ({e}). Check that the streaming server is running.")
-            })?;
-            if source.file_idx < 0 {
-                let idx = res
-                    .get("guessedFileIdx")
-                    .and_then(Value::as_i64)
-                    .and_then(|n| i32::try_from(n).ok())
-                    .filter(|&n| n >= 0)
-                    .unwrap_or(0);
-                playable = streams::with_file_idx(playable, idx);
-            }
-        }
+        let playable = streams::resolve_playable(&source, &s.server())?;
         let start_s = if from_start {
             None
         } else {
@@ -395,7 +381,7 @@ pub async fn play_local(app: AppHandle, path: String) -> Result<(), String> {
     .await
 }
 
-fn start_player(
+pub(crate) fn start_player(
     app: &AppHandle,
     s: &State,
     source: &str,
@@ -549,6 +535,15 @@ pub async fn seek_to(app: AppHandle, seconds: f64) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
     control(app, move |p| p.set_volume(percent)).await
+}
+
+pub(crate) fn stop_player_blocking(app: &AppHandle) {
+    let playing = lock(&app.state::<State>().playing).take();
+    stop(app, playing);
+}
+
+pub(crate) fn stop_player(app: AppHandle) {
+    std::thread::spawn(move || stop_player_blocking(&app));
 }
 
 #[cfg(test)]
