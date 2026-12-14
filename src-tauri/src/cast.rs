@@ -2,7 +2,7 @@
 //! While casting, the player's own controls work the TV, and the TV's position counts as the player's.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,10 @@ const NOT_STARTED_AFTER: Duration = Duration::from_secs(90);
 const PLAYING: i64 = 3;
 const PAUSED: i64 = 4;
 const FAILED: i64 = 7;
+
+/// Casts whose TV hasn't been told to stop yet.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CastDevice {
@@ -56,6 +60,7 @@ pub(crate) enum End {
 }
 
 pub(crate) struct Cast {
+    pub(crate) id: u64,
     pub(crate) device: CastDevice,
     actions: Sender<Action>,
     position: Arc<AtomicU64>,
@@ -63,8 +68,9 @@ pub(crate) struct Cast {
 }
 
 impl Cast {
-    pub(crate) fn send(&self, action: Action) {
-        let _ = self.actions.send(action);
+    /// False when the cast has already ended on the TV.
+    pub(crate) fn send(&self, action: Action) -> bool {
+        self.actions.send(action).is_ok()
     }
 
     pub(crate) fn position(&self) -> u64 {
@@ -72,9 +78,17 @@ impl Cast {
     }
 
     /// Dropping a cast stops the TV soon; this also waits for it.
-    pub(crate) fn stop_and_wait(self) {
+    fn stop_and_wait(self) {
         drop(self.actions);
-        let _ = self.stopped.recv_timeout(Duration::from_secs(3));
+        let _ = self.stopped.recv();
+    }
+}
+
+/// Before the app ends: the TV must get its stop, also when it is still opening the video.
+pub(crate) fn wait_until_stopped() {
+    let start = Instant::now();
+    while RUNNING.load(Ordering::Acquire) > 0 && start.elapsed() < LOAD_TIMEOUT + TIMEOUT {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -142,11 +156,11 @@ impl Status {
 
 /// Some TVs count from where the cast began, some from the start of the video, and some add the beginning twice.
 /// What has to be added is found once, right after a load or seek, when the true position is known.
-fn clock_offset(begun: f64, reported: f64) -> f64 {
-    let miss = |offset: f64| (reported + offset - begun).abs();
+fn clock_offset(begun: f64, elapsed: f64, reported: f64) -> f64 {
+    let possible = begun - 2.0..=begun + elapsed + 2.0;
     [0.0, begun, -begun]
         .into_iter()
-        .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+        .find(|offset| possible.contains(&(reported + offset)))
         .unwrap_or(0.0)
 }
 
@@ -157,8 +171,8 @@ pub(crate) fn start(
     video: Video,
     before: Option<Cast>,
     on_event: impl Fn(PlayerEvent) + Send + 'static,
-    on_started: impl FnOnce() + Send + 'static,
-    on_end: impl FnOnce(End) + Send + 'static,
+    on_started: impl FnOnce(u64) + Send + 'static,
+    on_end: impl FnOnce(u64, End) + Send + 'static,
 ) -> Cast {
     let player = format!("{}/casting/{}/player", server.trim_end_matches('/'), device.id);
     let Video { source, start_s } = video;
@@ -166,17 +180,25 @@ pub(crate) fn start(
     let (done, stopped) = channel();
     let position = Arc::new(AtomicU64::new(start_s.max(0.0) as u64));
     let follower = Follower { player, source, position: Arc::clone(&position), on_event };
+    let id = NEXT_ID.fetch_add(1, Ordering::AcqRel);
+    RUNNING.fetch_add(1, Ordering::AcqRel);
     std::thread::spawn(move || {
         // Its "stop" must not reach the TV after this video.
         if let Some(before) = before {
             before.stop_and_wait();
         }
-        if let Some(end) = follower.follow(start_s.max(0.0), &asked, on_started) {
-            on_end(end);
+        let end = follower.follow(start_s.max(0.0), &asked, || on_started(id));
+        if matches!(end, None | Some(End::Failed(_))) {
+            // A TV that failed may still start the video later.
+            let _ = follower.post(&json!({ "stop": true }), TIMEOUT);
         }
+        RUNNING.fetch_sub(1, Ordering::AcqRel);
         drop(done);
+        if let Some(end) = end {
+            on_end(id, end);
+        }
     });
-    Cast { device, actions, position, stopped }
+    Cast { id, device, actions, position, stopped }
 }
 
 struct Follower<E> {
@@ -207,6 +229,7 @@ impl<E: Fn(PlayerEvent)> Follower<E> {
 
     /// None when Velocine itself stopped the cast.
     fn follow(&self, start_s: f64, asked: &Receiver<Action>, on_started: impl FnOnce()) -> Option<End> {
+        let mut sent_at = Instant::now();
         if self.load(start_s).is_err() {
             return Some(End::Failed("The TV couldn't open this video. Try another source.".into()));
         }
@@ -224,10 +247,7 @@ impl<E: Fn(PlayerEvent)> Follower<E> {
         loop {
             let here = seek.unwrap_or_else(|| self.position.load(Ordering::Acquire) as f64);
             match asked.recv_timeout(if seek.is_some() { SEEK_REST } else { POLL }) {
-                Err(RecvTimeoutError::Disconnected) => {
-                    let _ = self.post(&json!({ "stop": true }), TIMEOUT);
-                    return None;
-                }
+                Err(RecvTimeoutError::Disconnected) => return None,
                 Ok(Action::SeekBy(step)) => {
                     seek = Some((here + step).max(0.0));
                     self.moved_to(here + step);
@@ -252,6 +272,7 @@ impl<E: Fn(PlayerEvent)> Follower<E> {
                     let to = seek.take().unwrap_or(here);
                     // The server only seeks in a video that plays; otherwise the video is sent again.
                     let plays = !paused && self.status().is_ok_and(|s| s.state == Some(PLAYING));
+                    sent_at = Instant::now();
                     let sent = if plays {
                         self.post(&json!({ "time": (to * 1000.0) as u64 }), TIMEOUT)
                     } else {
@@ -291,7 +312,9 @@ impl<E: Fn(PlayerEvent)> Follower<E> {
                                 paused = !paused;
                                 (self.on_event)(PlayerEvent::Paused(paused));
                             }
-                            let offset = *offset.get_or_insert_with(|| clock_offset(begun, status.seconds));
+                            let offset = *offset.get_or_insert_with(|| {
+                                clock_offset(begun, sent_at.elapsed().as_secs_f64(), status.seconds)
+                            });
                             self.moved_to(status.seconds + offset);
                         }
                         // Buffering, or opening.
@@ -358,10 +381,13 @@ mod tests {
 
     #[test]
     fn finds_how_the_tv_counts() {
-        assert_eq!(clock_offset(600.0, 607.0), 0.0);
-        assert_eq!(clock_offset(600.0, 7.0), 600.0);
-        assert_eq!(clock_offset(600.0, 1207.0), -600.0);
-        assert_eq!(clock_offset(0.0, 7.0), 0.0);
+        assert_eq!(clock_offset(600.0, 7.0, 607.0), 0.0);
+        assert_eq!(clock_offset(600.0, 7.0, 7.0), 600.0);
+        assert_eq!(clock_offset(600.0, 7.0, 1207.0), -600.0);
+        assert_eq!(clock_offset(0.0, 7.0, 7.0), 0.0);
+        assert_eq!(clock_offset(10.0, 8.0, 17.0), 0.0);
+        assert_eq!(clock_offset(10.0, 8.0, 27.0), -10.0);
+        assert_eq!(clock_offset(600.0, 7.0, 592.0), 0.0);
     }
 
     #[test]

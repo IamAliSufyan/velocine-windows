@@ -81,6 +81,12 @@ pub(crate) struct Playing {
     cast: Option<Cast>,
 }
 
+impl Playing {
+    fn has_cast(&self, id: u64) -> bool {
+        self.cast.as_ref().is_some_and(|c| c.id == id)
+    }
+}
+
 type EventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
 
 /// What the page shows about casting.
@@ -672,7 +678,8 @@ pub(crate) fn start_player(
     let mut old = playing.take();
     let old_cast = old.as_mut().and_then(|p| p.cast.take());
     stop(app, s, old, save_old, false);
-    if !s.play_request.is_current(ticket) {
+    // While casting, the TV has to be handed on to the newer request, so this one starts first.
+    if old_cast.is_none() && !s.play_request.is_current(ticket) {
         return Ok(());
     }
     let dll = app
@@ -780,6 +787,7 @@ pub(crate) fn start_player(
         Err(e) => {
             active.store(false, Ordering::Release);
             let _ = on_main(app, move |_| window.destroy());
+            let _ = app.emit("cast", None::<CastState>);
             Err(e)
         }
     }
@@ -839,15 +847,9 @@ fn stop(app: &AppHandle, s: &State, playing: Option<Playing>, save: bool, wait_f
         player,
         window,
         session,
-        cast,
         ..
     }) = playing
     {
-        if let Some(cast) = cast
-            && wait_for_save
-        {
-            cast.stop_and_wait();
-        }
         // Mute events before telling libmpv to quit so nothing from the old player reaches the page.
         let _event_guard = lock(&event_gate);
         active.store(false, Ordering::Release);
@@ -925,29 +927,29 @@ fn begin_cast(
     let _ = app.emit("cast", show(false));
     let (sink, started, ended) = (Arc::clone(&playing.on_event), app.clone(), app.clone());
     let connected = show(true);
-    let active = Arc::clone(&playing.active);
-    let generation = playing.generation;
     playing.cast = Some(cast::start(
         &server_url,
         device,
         cast::Video { source, start_s },
         before,
         move |e| sink(e),
-        move || {
-            if active.load(Ordering::Acquire) {
+        move |id| {
+            let state = started.state::<State>();
+            let playing = lock(&state.playing);
+            if playing.as_ref().is_some_and(|p| p.has_cast(id)) {
                 let _ = started.emit("cast", connected);
             }
         },
-        move |end| cast_ended(&ended, generation, end),
+        move |id, end| cast_ended(&ended, id, end),
     ));
     Ok(())
 }
 
 /// The cast ended on the TV's side.
-fn cast_ended(app: &AppHandle, generation: u64, end: cast::End) {
+fn cast_ended(app: &AppHandle, id: u64, end: cast::End) {
     let s = app.state::<State>();
     let mut playing = lock(&s.playing);
-    let Some(playing) = playing.as_mut().filter(|p| p.generation == generation) else { return };
+    let Some(playing) = playing.as_mut().filter(|p| p.has_cast(id)) else { return };
     match end {
         // The cast stays, so that the next episode goes to the TV as well.
         cast::End::Finished => (playing.on_event)(PlayerEvent::Ended),
@@ -1022,16 +1024,17 @@ async fn control(
     on_tv: cast::Action,
     action: impl FnOnce(&Player) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
-    work(app, |_, s| {
-        lock(&s.playing)
-            .as_ref()
-            .map_or(Ok(()), |Playing { player, cast, .. }| match cast {
-                Some(cast) => {
-                    cast.send(on_tv);
-                    Ok(())
-                }
-                None => action(player),
-            })
+    work(app, |app, s| {
+        let mut playing = lock(&s.playing);
+        let Some(playing) = playing.as_mut() else { return Ok(()) };
+        if let Some(cast) = &playing.cast {
+            if cast.send(on_tv) {
+                return Ok(());
+            }
+            // The TV played the video to its end and nothing followed.
+            back_to_computer(app, playing, true);
+        }
+        action(&playing.player)
     })
     .await
 }
@@ -1058,8 +1061,9 @@ pub async fn set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
             return Err("Invalid volume.".into());
         }
         let clamped = mpv::clamp_volume(percent);
-        if let Some(Playing { cast: Some(cast), .. }) = lock(&s.playing).as_ref() {
-            cast.send(cast::Action::Volume(percent));
+        if let Some(Playing { cast: Some(cast), .. }) = lock(&s.playing).as_ref()
+            && cast.send(cast::Action::Volume(percent))
+        {
             return Ok(());
         }
         let _ = s.store.set_pref("volume", &clamped.to_string());

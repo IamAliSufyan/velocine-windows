@@ -151,6 +151,7 @@ pub fn run() {
         .expect("Velocine could not start")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                cast::wait_until_stopped();
                 app.state::<State>().keeper.stop();
                 updates::on_exit(app);
             }
