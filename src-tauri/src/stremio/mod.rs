@@ -8,6 +8,7 @@ pub mod rows;
 pub mod search;
 pub mod season_plan;
 pub mod server;
+pub mod similar;
 pub mod streams;
 pub mod watched;
 

@@ -1,5 +1,6 @@
 mod commands;
 mod http;
+mod local;
 mod mpv;
 mod secret;
 mod store;
