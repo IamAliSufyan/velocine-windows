@@ -1,4 +1,4 @@
-import { EyeOff, Search } from 'lucide-preact';
+import { EyeOff } from 'lucide-preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Card, CardSkeleton, type LibraryActions } from './Card';
@@ -18,11 +18,9 @@ const SORT_OPTIONS: readonly { value: SortMode; label: string }[] = [
 export function SearchPage(props: {
   query: string;
   lib: LibraryActions;
-  onQueryChange: (query: string) => void;
   onOpenTitle: (t: api.Title) => void;
 }) {
-  const { query, lib, onQueryChange, onOpenTitle } = props;
-  const [draft, setDraft] = useState(query);
+  const { query, lib, onOpenTitle } = props;
   const [items, setItems] = useState<api.Title[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -30,10 +28,6 @@ export function SearchPage(props: {
   const [sort, setSort] = useState<SortMode>('recent');
   const [hideWatched, setHideWatched] = useState(false);
   const reqSeq = useRef(0);
-
-  useEffect(() => {
-    setDraft(query);
-  }, [query]);
 
   const runSearch = useCallback((q: string) => {
     const clean = q.trim();
@@ -89,27 +83,10 @@ export function SearchPage(props: {
 
   const sortText = sort === 'recent' ? 'Relevance' : sortLabel({ byRating: false, sort });
 
-  function onSubmit(e: Event) {
-    e.preventDefault();
-    const next = draft.trim();
-    if (next && next !== query) onQueryChange(next);
-    else if (next) runSearch(next);
-  }
-
   return (
     <div class="search-page">
       <div class="sticky-toolbar search-toolbar">
-        <form class="search-inline-form" onSubmit={onSubmit}>
-          <Search size={15} />
-          <input
-            type="search"
-            aria-label="Search query"
-            placeholder="Search movies and series"
-            value={draft}
-            onInput={(e) => setDraft(e.currentTarget.value)}
-            spellcheck={false}
-          />
-        </form>
+        <h1 class="search-heading">{query.trim() ? `Results for "${query.trim()}"` : 'Search'}</h1>
 
         <div class="toolbar-group">
           <div class="pill-group" role="tablist" aria-label="Filter search results by type">
@@ -170,7 +147,7 @@ export function SearchPage(props: {
       {!query.trim() ? (
         <div class="empty compact-empty">
           <h2>Search your addons and library</h2>
-          <p class="note">Type a movie, series, or actor name above.</p>
+          <p class="note">Press Ctrl+K and type a title.</p>
         </div>
       ) : (
         <>

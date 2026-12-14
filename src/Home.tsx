@@ -347,18 +347,20 @@ export function Home(props: {
       )}
 
       {lib.signedIn && cw.length > 0 && typeFilter === 'all' && (
-        <ScrollRow title="Continue Watching" count={cw.length}>
-          {cw.map((card) => (
-            <ContinueWatchingCard
-              key={titleKey(card.title)}
-              card={card}
-              lib={lib}
-              onResume={() => onOpenTitle(card.title, { videoId: card.videoId, autoPlay: true })}
-              onOpen={() => onOpenTitle(card.title, { videoId: card.videoId })}
-              onRemove={() => removeContinueCard(card)}
-            />
-          ))}
-        </ScrollRow>
+        <div class="home-rows">
+          <ScrollRow title="Continue Watching" count={cw.length}>
+            {cw.map((card) => (
+              <ContinueWatchingCard
+                key={titleKey(card.title)}
+                card={card}
+                lib={lib}
+                onResume={() => onOpenTitle(card.title, { videoId: card.videoId, autoPlay: true })}
+                onOpen={() => onOpenTitle(card.title, { videoId: card.videoId })}
+                onRemove={() => removeContinueCard(card)}
+              />
+            ))}
+          </ScrollRow>
+        </div>
       )}
 
       {loading ? (

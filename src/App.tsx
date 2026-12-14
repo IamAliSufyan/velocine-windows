@@ -488,7 +488,6 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           <SearchPage
             query={page.query}
             lib={lib}
-            onQueryChange={openSearch}
             onOpenTitle={(t) => openTitle(t)}
           />
         )}

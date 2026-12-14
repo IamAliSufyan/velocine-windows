@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "check:page": "tsc && vitest run && vite build",
+    "check:page": "tsc && vitest run --dir src && node --test scripts/ && vite build",
     "check": "npm run check:page && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
