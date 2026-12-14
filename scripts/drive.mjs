@@ -119,7 +119,7 @@ await page.see('From your addons', 25);
 await sleep(2000);
 picture('03-search');
 await page.key('Enter', 13);
-await until('the title', () => page.run(`!!document.querySelector('.title-text .facts')`));
+await until('the title', () => page.run(`!!document.querySelector('.title-page-v2 .title-heading, .title-page-v2 .title-logo')`));
 await sleep(2500);
 picture('04-title');
 await page.key('ArrowLeft', 37, ALT);

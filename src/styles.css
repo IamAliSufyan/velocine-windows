@@ -324,3 +324,6 @@ kbd {
   .poster-hit, .menu-popover, .button, .icon-button { transition: none !important; animation: none !important; }
   .poster-card:hover .poster-hit { transform: none; }
 }
+@media (max-width: 1100px) {
+  .discover-body.with-preview { grid-template-columns: minmax(0,1fr) 270px; }
+}
