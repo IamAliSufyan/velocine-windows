@@ -4,39 +4,56 @@ import {
   Activity,
   ArrowLeft,
   AudioLines,
+  Layers,
+  ListVideo,
   Maximize,
   Minimize,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
   RotateCw,
+  SkipForward,
   SlidersHorizontal,
   Subtitles,
   Volume2,
   VolumeX,
 } from 'lucide-preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { friendlyError } from './pages';
+import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
   chapterAt,
   clampBubbleX,
   cycleSubtitleTrack,
   DEFAULT_SETTINGS,
+  type DrawerKind,
+  episodeBefore,
   fitLabel,
   formatDelay,
+  formatEpisodeDisplayName,
   formatRemaining,
   formatSpeed,
   formatSubtitleTrack,
+  hoverBucket,
+  isTextInput,
+  keptSettings,
+  matchEpisodeSource,
   type PanelKind,
   type PlayerSettings,
+  type PlayingWhat,
+  previousAction,
+  shouldAutoAdvance,
   stepSpeed,
+  upNextSecondsLeft,
 } from './playerHelpers';
 import { AudioPanel, PlaybackPanel, PlayerPanel, StatsCard, SubtitlesPanel } from './PlayerPanels';
 import { clock } from './shell';
 
 const REST_AFTER = 2500;
 const FEEDBACK_MS = 900;
+const HOVER_DELAY_MS = 120;
 const SKIP = 10;
 const TIME_LEFT_KEY = 'velocine.player.timeLeft';
 
@@ -61,11 +78,25 @@ interface OpenPanel {
   byKey: boolean;
 }
 
+type OpenDrawer =
+  | {
+      kind: 'sources';
+      byKey: boolean;
+      targetVideo?: api.Video | null;
+      initialStreams?: api.StreamItem[] | null;
+    }
+  | {
+      kind: 'episodes';
+      byKey: boolean;
+    };
+
 interface HoverSeek {
   time: number;
   pointerX: number;
   trackWidth: number;
 }
+
+type TriggerKind = PanelKind | DrawerKind;
 
 const PANEL_TITLES: Record<PanelKind, string> = {
   subtitles: 'Subtitles',
@@ -74,7 +105,25 @@ const PANEL_TITLES: Record<PanelKind, string> = {
 };
 
 /** The controls over the video. The video itself is a native window under this page. */
-export function Player(props: { name: string; startPlay?: () => Promise<void>; onClose: () => void }) {
+export function Player(props: {
+  playKey?: string;
+  name: string;
+  startPlay?: () => Promise<void>;
+  what?: PlayingWhat;
+  autoNext?: boolean;
+  onPlay?: (
+    title: api.Title,
+    videoId: string,
+    name: string,
+    source: api.StreamItem,
+    opts?: { startMs?: number },
+  ) => void;
+  onClose: () => void;
+}) {
+  const playKey = props.playKey ?? props.name;
+  const autoNext = props.autoNext !== false;
+  const isSeries = Boolean(props.what && props.what.title.type === 'series');
+
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [paused, setPaused] = useState(false);
@@ -87,15 +136,26 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
   const [settings, setSettings] = useState<PlayerSettings>(DEFAULT_SETTINGS);
 
   const [full, setFull] = useState(false);
+  const [mini, setMini] = useState(false);
   const [resting, setResting] = useState(false);
   const [overBars, setOverBars] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const [panel, setPanel] = useState<OpenPanel | null>(null);
+  const [drawer, setDrawer] = useState<OpenDrawer | null>(null);
   const [showStats, setShowStats] = useState(false);
   const [stats, setStats] = useState<api.PlayerStats | null>(null);
   const [showRemaining, setShowRemaining] = useState(readTimeLeftPref);
   const [feedback, setFeedback] = useState('');
   const [hoverSeek, setHoverSeek] = useState<HoverSeek | null>(null);
+  const [hoverImg, setHoverImg] = useState<string | null>(null);
+
+  const [upNext, setUpNext] = useState<api.UpNext | null>(null);
+  const [upNextRefused, setUpNextRefused] = useState(false);
+
+  const [detail, setDetail] = useState<api.TitleDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [watchedIds, setWatchedIds] = useState<Set<string>>(() => new Set());
 
   const [addonSubs, setAddonSubs] = useState<api.AddonSubtitle[] | null>(null);
   const [addonLoading, setAddonLoading] = useState(false);
@@ -108,20 +168,70 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
   const restTimer = useRef(0);
   const feedbackTimer = useRef(0);
   const addonLoadedRef = useRef(false);
+  const upNextAskedRef = useRef(false);
+  const listenerReadyRef = useRef<Promise<unknown>>(Promise.resolve());
+  const detailTitleKeyRef = useRef('');
+  const detailSeqRef = useRef(0);
+  const prevLookupSeqRef = useRef(0);
+
+  // Hover picture state: 120 ms rest, one request at a time, newest wins, 10 s buckets.
+  const hoverCacheRef = useRef<Map<number, string>>(new Map());
+  const hoverTimerRef = useRef(0);
+  const hoverReqIdRef = useRef(0);
+  const hoverInFlightIdRef = useRef(0);
+  const hoverWantedRef = useRef<number | null>(null);
+  const hoverCurrentBucketRef = useRef<number | null>(null);
+  const hoverBlockedRef = useRef(false);
+
   const panelRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
-  const triggerRefs = useRef<Record<PanelKind, HTMLButtonElement | null>>({
+  const triggerRefs = useRef<Record<TriggerKind, HTMLButtonElement | null>>({
     subtitles: null,
     audio: null,
     playback: null,
+    sources: null,
+    episodes: null,
   });
   const lastPanelKind = useRef<PanelKind | null>(null);
-  const returnFocusRef = useRef(false);
-  const keepShownRef = useRef(true);
-  const win = getCurrentWindow();
+  const lastDrawerKind = useRef<DrawerKind | null>(null);
+  const returnPanelFocusRef = useRef(false);
+  const returnDrawerFocusRef = useRef(false);
 
-  const keepShown = !loaded || paused || panel !== null || overBars || scrubbing;
+  // Live refs for event listeners and async callbacks.
+  const playKeyRef = useRef(playKey);
+  playKeyRef.current = playKey;
+  const whatRef = useRef(props.what);
+  whatRef.current = props.what;
+  const startPlayRef = useRef(props.startPlay);
+  startPlayRef.current = props.startPlay;
+  const onPlayRef = useRef(props.onPlay);
+  onPlayRef.current = props.onPlay;
+  const onCloseRef = useRef(props.onClose);
+  onCloseRef.current = props.onClose;
+  const autoNextRef = useRef(autoNext);
+  autoNextRef.current = autoNext;
+  const timeRef = useRef(time);
+  timeRef.current = time;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
+  const fullRef = useRef(full);
+  fullRef.current = full;
+  const miniRef = useRef(mini);
+  miniRef.current = mini;
+  const upNextRef = useRef(upNext);
+  upNextRef.current = upNext;
+  const upNextRefusedRef = useRef(upNextRefused);
+  upNextRefusedRef.current = upNextRefused;
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+
+  const keepShown = !loaded || paused || panel !== null || drawer !== null || overBars || scrubbing;
+  const keepShownRef = useRef(keepShown);
   keepShownRef.current = keepShown;
+  const win = getCurrentWindow();
 
   function wake() {
     setResting(false);
@@ -137,9 +247,110 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
     feedbackTimer.current = window.setTimeout(() => setFeedback(''), FEEDBACK_MS);
   }
 
+  function clearHover() {
+    clearTimeout(hoverTimerRef.current);
+    hoverCurrentBucketRef.current = null;
+    hoverWantedRef.current = null;
+    setHoverSeek(null);
+    setHoverImg(null);
+  }
+
+  function pumpHover() {
+    if (hoverInFlightIdRef.current !== 0 || hoverBlockedRef.current) return;
+    const target = hoverWantedRef.current;
+    if (target === null) return;
+    hoverWantedRef.current = null;
+
+    const cached = hoverCacheRef.current.get(target);
+    if (cached) {
+      if (hoverCurrentBucketRef.current === target) setHoverImg(cached);
+      return;
+    }
+
+    const reqId = ++hoverReqIdRef.current;
+    hoverInFlightIdRef.current = reqId;
+    const reqKey = playKeyRef.current;
+
+    void api
+      .hoverPicture(target)
+      .then(
+        (pic) => pic ?? null,
+        () => null,
+      )
+      .then((pic) => {
+        if (hoverInFlightIdRef.current === reqId) hoverInFlightIdRef.current = 0;
+        if (playKeyRef.current !== reqKey) return;
+        if (pic) {
+          hoverCacheRef.current.set(target, pic);
+          if (hoverCurrentBucketRef.current === target) setHoverImg(pic);
+        } else if (whatRef.current?.source.infoHash && hoverCacheRef.current.size === 0) {
+          hoverBlockedRef.current = true;
+          hoverWantedRef.current = null;
+          return;
+        }
+        if (hoverWantedRef.current !== null && !hoverBlockedRef.current) {
+          pumpHover();
+        }
+      });
+  }
+
+  function handleSeekHover(hoverTime: number, pointerX: number, trackWidth: number) {
+    setHoverSeek({ time: hoverTime, pointerX, trackWidth });
+    const bucket = hoverBucket(hoverTime, durationRef.current);
+    const prevBucket = hoverCurrentBucketRef.current;
+    hoverCurrentBucketRef.current = bucket;
+
+    const cached = hoverCacheRef.current.get(bucket);
+    if (cached) {
+      clearTimeout(hoverTimerRef.current);
+      hoverWantedRef.current = null;
+      setHoverImg(cached);
+      return;
+    }
+    if (prevBucket !== bucket) {
+      setHoverImg(null);
+    }
+    if (hoverBlockedRef.current) return;
+
+    clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => {
+      if (hoverCurrentBucketRef.current !== bucket) return;
+      hoverWantedRef.current = bucket;
+      pumpHover();
+    }, HOVER_DELAY_MS);
+  }
+
   async function fullscreen(on: boolean) {
+    if (on && miniRef.current) {
+      await api.setMini(false);
+      setMini(false);
+      miniRef.current = false;
+    }
     await win.setFullscreen(on);
     setFull(on);
+    fullRef.current = on;
+  }
+
+  async function setMiniMode(on: boolean) {
+    if (on === miniRef.current) return;
+    if (on) {
+      if (fullRef.current) {
+        await win.setFullscreen(false);
+        setFull(false);
+        fullRef.current = false;
+      }
+      setPanel(null);
+      setDrawer(null);
+      clearHover();
+      await api.setMini(true);
+      setMini(true);
+      miniRef.current = true;
+    } else {
+      await api.setMini(false);
+      setMini(false);
+      miniRef.current = false;
+      wake();
+    }
   }
 
   function changeVolume(percent: number, announce = false) {
@@ -153,19 +364,148 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
   const mute = (announce = false) => changeVolume(volume ? 0 : lastVolume.current, announce);
 
   function closePanel(returnFocus: boolean) {
-    returnFocusRef.current = returnFocus;
+    returnPanelFocusRef.current = returnFocus;
     setPanel(null);
   }
 
+  function closeDrawer(returnFocus: boolean) {
+    returnDrawerFocusRef.current = returnFocus;
+    setDrawer(null);
+  }
+
   function togglePanel(kind: PanelKind, byKey: boolean) {
+    setDrawer(null);
     setPanel((prev) => {
       if (prev?.kind === kind) {
-        returnFocusRef.current = true;
+        returnPanelFocusRef.current = true;
         return null;
       }
       return { kind, byKey };
     });
   }
+
+  function toggleDrawer(kind: DrawerKind, byKey: boolean) {
+    setPanel(null);
+    setDrawer((prev) => {
+      if (
+        prev?.kind === kind &&
+        (kind !== 'sources' || (prev.kind === 'sources' && !prev.targetVideo))
+      ) {
+        returnDrawerFocusRef.current = true;
+        return null;
+      }
+      return { kind, byKey };
+    });
+  }
+
+  function openSourcesFor(targetVideo: api.Video, initialStreams: api.StreamItem[] | null, byKey: boolean) {
+    setPanel(null);
+    setDrawer({ kind: 'sources', byKey, targetVideo, initialStreams });
+  }
+
+  const loadSeriesDetail = useCallback(() => {
+    const currentWhat = whatRef.current;
+    if (!currentWhat || currentWhat.title.type !== 'series') return;
+    const key = `${currentWhat.title.type}:${currentWhat.title.id}`;
+    const seq = ++detailSeqRef.current;
+    detailTitleKeyRef.current = key;
+    setDetailLoading(true);
+    setDetailError('');
+    Promise.all([
+      api.getTitle(currentWhat.title.type, currentWhat.title.id),
+      api.titleState(currentWhat.title.type, currentWhat.title.id).catch(() => null),
+    ]).then(
+      ([d, st]) => {
+        if (detailSeqRef.current !== seq) return;
+        setDetail(d);
+        detailRef.current = d;
+        setWatchedIds(new Set(st?.watchedIds ?? []));
+        setDetailLoading(false);
+      },
+      (err) => {
+        if (detailSeqRef.current !== seq) return;
+        setDetailError(friendlyError(err, 'Check your internet connection and try again.'));
+        setDetailLoading(false);
+      },
+    );
+  }, []);
+
+  function goNext(byKey: boolean) {
+    const next = upNextRef.current;
+    const currentWhat = whatRef.current;
+    const onPlay = onPlayRef.current;
+    if (!next || !currentWhat || !onPlay) return;
+    if (next.source) {
+      setPanel(null);
+      setDrawer(null);
+      const displayName = formatEpisodeDisplayName(currentWhat.title.name, next.video);
+      onPlay(currentWhat.title, next.video.id, displayName, next.source);
+    } else {
+      if (miniRef.current) void setMiniMode(false);
+      openSourcesFor(next.video, null, byKey);
+    }
+  }
+
+  async function goPrevious() {
+    if (previousAction(timeRef.current) === 'restart') {
+      setTime(0);
+      timeRef.current = 0;
+      void api.seekTo(0);
+      showFeedback('0:00');
+      wake();
+      return;
+    }
+    const currentWhat = whatRef.current;
+    const onPlay = onPlayRef.current;
+    if (!currentWhat || currentWhat.title.type !== 'series' || !onPlay) return;
+
+    const reqKey = playKeyRef.current;
+    const seq = ++prevLookupSeqRef.current;
+    let d = detailRef.current;
+    if (!d || d.id !== currentWhat.title.id) {
+      try {
+        d = await api.getTitle(currentWhat.title.type, currentWhat.title.id);
+        if (playKeyRef.current !== reqKey || prevLookupSeqRef.current !== seq) return;
+        setDetail(d);
+        detailRef.current = d;
+      } catch {
+        return;
+      }
+    }
+    const prevEp = episodeBefore(d.videos, currentWhat.videoId);
+    if (!prevEp) return;
+
+    let latestItems: api.StreamItem[] = [];
+    api
+      .loadStreams(currentWhat.title.type, prevEp.id, (update) => {
+        if (playKeyRef.current !== reqKey || prevLookupSeqRef.current !== seq) return;
+        latestItems = update.items;
+        if (!update.done) return;
+        const matched = matchEpisodeSource(currentWhat.source, latestItems);
+        if (matched) {
+          setPanel(null);
+          setDrawer(null);
+          const displayName = formatEpisodeDisplayName(currentWhat.title.name, prevEp);
+          onPlay(currentWhat.title, prevEp.id, displayName, matched);
+        } else {
+          if (miniRef.current) void setMiniMode(false);
+          openSourcesFor(prevEp, latestItems, true);
+        }
+      })
+      .catch(() => {
+        if (playKeyRef.current !== reqKey || prevLookupSeqRef.current !== seq) return;
+        if (miniRef.current) void setMiniMode(false);
+        openSourcesFor(prevEp, null, true);
+      });
+  }
+
+  const loadedRef = useRef(false);
+  const setMiniModeRef = useRef(setMiniMode);
+  setMiniModeRef.current = setMiniMode;
+  const goNextRef = useRef(goNext);
+  goNextRef.current = goNext;
+  const goPreviousRef = useRef(goPrevious);
+  goPreviousRef.current = goPrevious;
 
   function applySetting(setting: api.PlayerSetting, patch: Partial<PlayerSettings>) {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -236,43 +576,140 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
     return () => clearTimeout(restTimer.current);
   }, [keepShown]);
 
+  // Listen to player events once for the lifetime of the Player mount, and clean up on unmount.
   useEffect(() => {
-    let closed = false;
     const stop = listen<api.PlayerEvent>('player', ({ payload: e }) => {
-      if (e.kind === 'loaded') setLoaded(true);
+      if (e.kind === 'loaded') {
+        loadedRef.current = true;
+        setLoaded(true);
+        // Every video gets a new mpv: what was chosen for the last one is sent again.
+        for (const setting of keptSettings(settingsRef.current)) void api.playerSet(setting);
+      }
       else if (e.kind === 'paused') setPaused(e.value);
-      else if (e.kind === 'time') setTime(e.value);
-      else if (e.kind === 'duration') setDuration(e.value);
-      else if (e.kind === 'buffered') setBuffered(e.value);
+      else if (e.kind === 'time') {
+        setTime(e.value);
+        timeRef.current = e.value;
+      } else if (e.kind === 'duration') {
+        setDuration(e.value);
+        durationRef.current = e.value;
+        if (e.value > 0 && !upNextAskedRef.current && whatRef.current?.title.type === 'series') {
+          upNextAskedRef.current = true;
+          const reqKey = playKeyRef.current;
+          void api.upNext().then(
+            (next) => {
+              if (playKeyRef.current === reqKey) setUpNext(next);
+            },
+            () => {},
+          );
+        }
+      } else if (e.kind === 'buffered') setBuffered(e.value);
       else if (e.kind === 'volume') {
         if (e.value > 0) lastVolume.current = e.value;
         setVolume(e.value);
       } else if (e.kind === 'speed') setSettings((prev) => ({ ...prev, speed: e.value }));
       else if (e.kind === 'tracks') setTracks(e.value);
       else if (e.kind === 'chapters') setChapters(e.value);
-      else if (e.kind === 'ended') props.onClose();
-      else if (e.kind === 'failed') setError(friendlyError(e.value, 'Choose another source or try again later.'));
+      else if (e.kind === 'next') goNextRef.current(true);
+      else if (e.kind === 'previous') void goPreviousRef.current();
+      else if (e.kind === 'ended') {
+        // A late end of the video before must not skip or close the one being opened.
+        if (!loadedRef.current) return;
+        if (
+          shouldAutoAdvance({
+            hasUpNext: Boolean(upNextRef.current),
+            refused: upNextRefusedRef.current,
+            autoNext: autoNextRef.current,
+            duration: durationRef.current,
+          })
+        ) {
+          goNextRef.current(true);
+        } else {
+          onCloseRef.current();
+        }
+      } else if (e.kind === 'failed') {
+        // The message needs the big window.
+        if (miniRef.current) void setMiniModeRef.current(false);
+        setError(friendlyError(e.value, 'Choose another source or try again later.'));
+      }
     });
-    // Asked to play only once the events are being listened to.
-    const begin = props.startPlay ?? api.playFile;
-    stop.then(() => (closed ? undefined : begin())).catch((e) => setError(friendlyError(e, 'Choose another source or try again later.')));
+    listenerReadyRef.current = stop;
     return () => {
-      closed = true;
       clearTimeout(restTimer.current);
       clearTimeout(feedbackTimer.current);
+      clearTimeout(hoverTimerRef.current);
+      prevLookupSeqRef.current += 1;
       void stop.then((s) => s());
       void win.setFullscreen(false);
       void api.closePlayer();
     };
   }, []);
 
-  // Poll stats once a second only while the stats card is shown.
+  // Start (or replace) the playing video whenever playKey changes.
   useEffect(() => {
-    if (!showStats) return;
+    let cancelled = false;
+    loadedRef.current = false;
+    setLoaded(false);
+    setError('');
+    setPaused(false);
+    setTime(0);
+    timeRef.current = 0;
+    setDuration(0);
+    durationRef.current = 0;
+    setBuffered(0);
+    setTracks([]);
+    setChapters([]);
+    setSettings((prev) => ({ ...prev, subtitleDelay: 0, audioDelay: 0, secondSubOn: false }));
+    setAddonSubs(null);
+    setAddonLoading(false);
+    addonLoadedRef.current = false;
+    setActiveAddonPrimary(null);
+    setActiveAddonSecondary(null);
+    setUpNext(null);
+    upNextAskedRef.current = false;
+    setUpNextRefused(false);
+    setPanel(null);
+    setDrawer(null);
+    prevLookupSeqRef.current += 1;
+
+    clearTimeout(hoverTimerRef.current);
+    hoverCacheRef.current.clear();
+    hoverReqIdRef.current += 1;
+    hoverInFlightIdRef.current = 0;
+    hoverWantedRef.current = null;
+    hoverCurrentBucketRef.current = null;
+    hoverBlockedRef.current = false;
+    setHoverSeek(null);
+    setHoverImg(null);
+
+    const nextTitleKey = props.what ? `${props.what.title.type}:${props.what.title.id}` : '';
+    if (detailTitleKeyRef.current !== nextTitleKey) {
+      detailTitleKeyRef.current = '';
+      setDetail(null);
+      detailRef.current = null;
+      setDetailError('');
+      setWatchedIds(new Set());
+    }
+
+    const begin = startPlayRef.current ?? api.playFile;
+    listenerReadyRef.current
+      .then(() => (cancelled ? undefined : begin()))
+      .catch((e) => {
+        if (!cancelled) setError(friendlyError(e, 'Choose another source or try again later.'));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [playKey]);
+
+  // Poll stats once a second only while the stats card is shown and not in mini mode.
+  useEffect(() => {
+    if (!showStats || mini) return;
     let cancelled = false;
     const poll = () => {
       void api.playerStats().then(
-        (s) => { if (!cancelled) setStats(s); },
+        (s) => {
+          if (!cancelled) setStats(s);
+        },
         () => {},
       );
     };
@@ -282,7 +719,7 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
       cancelled = true;
       clearInterval(timer);
     };
-  }, [showStats]);
+  }, [showStats, mini]);
 
   // Lazy-load addon subtitles on first Subtitles open, and refresh audio devices on Audio open.
   useEffect(() => {
@@ -291,19 +728,49 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
       addonLoadedRef.current = true;
       setAddonLoading(true);
       void api.addonSubtitles().then(
-        (list) => { if (!cancelled) { setAddonSubs(list); setAddonLoading(false); } },
-        () => { if (!cancelled) { setAddonSubs([]); setAddonLoading(false); } },
+        (list) => {
+          if (!cancelled) {
+            setAddonSubs(list);
+            setAddonLoading(false);
+          }
+        },
+        () => {
+          if (!cancelled) {
+            setAddonSubs([]);
+            setAddonLoading(false);
+          }
+        },
       );
     }
     if (panel?.kind === 'audio') {
       setDevicesLoading(true);
       void api.audioDevices().then(
-        (list) => { if (!cancelled) { setDevices(list); setDevicesLoading(false); } },
-        () => { if (!cancelled) { setDevices([]); setDevicesLoading(false); } },
+        (list) => {
+          if (!cancelled) {
+            setDevices(list);
+            setDevicesLoading(false);
+          }
+        },
+        () => {
+          if (!cancelled) {
+            setDevices([]);
+            setDevicesLoading(false);
+          }
+        },
       );
     }
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [panel?.kind]);
+
+  // Lazy-load series detail when Episodes drawer opens.
+  useEffect(() => {
+    if (drawer?.kind !== 'episodes' || !props.what || props.what.title.type !== 'series') return;
+    const key = `${props.what.title.type}:${props.what.title.id}`;
+    if (detailTitleKeyRef.current === key && (detail || detailLoading)) return;
+    loadSeriesDetail();
+  }, [drawer?.kind, props.what?.title.id, props.what?.title.type, detail, detailLoading, loadSeriesDetail]);
 
   // Move focus into an opened panel, and back to its button when closed.
   useEffect(() => {
@@ -311,17 +778,33 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
       lastPanelKind.current = panel.kind;
       const el = panelRef.current;
       if (!el) return;
-      // The choice in use first, so the arrows start from it.
       const target =
         el.querySelector<HTMLElement>('.panel-body [aria-pressed="true"]') ??
         el.querySelector<HTMLElement>('.panel-body button:not(:disabled), .panel-body input:not(:disabled)') ??
         el.querySelector<HTMLElement>('button:not(:disabled)');
       target?.focus();
-    } else if (returnFocusRef.current && lastPanelKind.current) {
-      returnFocusRef.current = false;
+    } else if (returnPanelFocusRef.current && lastPanelKind.current) {
+      returnPanelFocusRef.current = false;
       triggerRefs.current[lastPanelKind.current]?.focus();
     }
   }, [panel?.kind]);
+
+  // Move focus into an opened drawer, and back to its button when closed.
+  useEffect(() => {
+    if (drawer) {
+      lastDrawerKind.current = drawer.kind;
+      const el = drawerRef.current;
+      if (!el) return;
+      const target =
+        el.querySelector<HTMLElement>('.drawer-body [aria-current="true"]') ??
+        el.querySelector<HTMLElement>('.drawer-body button:not(:disabled)') ??
+        el.querySelector<HTMLElement>('button:not(:disabled)');
+      target?.focus();
+    } else if (returnDrawerFocusRef.current && lastDrawerKind.current) {
+      returnDrawerFocusRef.current = false;
+      triggerRefs.current[lastDrawerKind.current]?.focus();
+    }
+  }, [drawer?.kind]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -335,6 +818,7 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
       }
 
       if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'd') {
+        if (mini) return;
         e.preventDefault();
         e.stopPropagation();
         setShowStats((s) => !s);
@@ -346,12 +830,50 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
 
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
 
+      // Let an open popover Menu handle Escape and its own arrow navigation first.
+      if (document.querySelector('.menu-popover')) {
+        if (k === 'Escape' || k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End') {
+          return;
+        }
+      }
+
       if (k === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (panel) closePanel(true);
+        if (mini) void setMiniMode(false);
+        else if (drawer) closeDrawer(true);
+        else if (panel) closePanel(true);
         else if (full) void fullscreen(false);
         else props.onClose();
+        return;
+      }
+
+      // Keys C A S O E N P (and other playback keys) do nothing while a text box has focus.
+      if (isTextInput(document.activeElement as HTMLElement | null) || isTextInput(e.target as HTMLElement | null)) {
+        return;
+      }
+
+      if (k === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        void setMiniMode(!mini);
+        return;
+      }
+
+      if (mini) {
+        if (k === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          void api.togglePause();
+        } else if (k === 'f') {
+          e.preventDefault();
+          e.stopPropagation();
+          void fullscreen(true);
+        } else if (k === 'n' && upNext) {
+          e.preventDefault();
+          e.stopPropagation();
+          goNext(true);
+        }
         return;
       }
 
@@ -363,11 +885,40 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
         return;
       }
 
+      if (k === 'o') {
+        if (!props.what) return;
+        e.preventDefault();
+        e.stopPropagation();
+        wake();
+        toggleDrawer('sources', true);
+        return;
+      }
+
+      if (k === 'e') {
+        if (!isSeries) return;
+        e.preventDefault();
+        e.stopPropagation();
+        wake();
+        toggleDrawer('episodes', true);
+        return;
+      }
+
+      if (k === 'n') {
+        if (!upNext) return;
+        e.preventDefault();
+        e.stopPropagation();
+        wake();
+        goNext(true);
+        return;
+      }
+
       if (panel) {
         if (k === 'ArrowDown' || k === 'ArrowUp') {
           const el = panelRef.current;
           if (!el) return;
-          const items = [...el.querySelectorAll<HTMLElement>('.panel-body button:not(:disabled), .panel-body input:not(:disabled)')];
+          const items = [
+            ...el.querySelectorAll<HTMLElement>('.panel-body button:not(:disabled), .panel-body input:not(:disabled)'),
+          ];
           if (!items.length) return;
           e.preventDefault();
           e.stopPropagation();
@@ -378,7 +929,26 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
           items[next].scrollIntoView({ block: 'nearest' });
           return;
         }
-        // Space and horizontal arrows stay with the focused control inside the open panel.
+        if (k === ' ' || k === 'Enter' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Tab') {
+          return;
+        }
+      }
+
+      if (drawer) {
+        if (k === 'ArrowDown' || k === 'ArrowUp') {
+          const el = drawerRef.current;
+          if (!el) return;
+          const items = [...el.querySelectorAll<HTMLElement>('.drawer-list button:not(:disabled)')];
+          if (!items.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = items.indexOf(document.activeElement as HTMLElement);
+          const step = k === 'ArrowDown' ? 1 : -1;
+          const next = idx < 0 ? (step > 0 ? 0 : items.length - 1) : (idx + step + items.length) % items.length;
+          items[next].focus();
+          items[next].scrollIntoView({ block: 'nearest' });
+          return;
+        }
         if (k === ' ' || k === 'Enter' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Tab') {
           return;
         }
@@ -459,7 +1029,22 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
     };
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
-  }, [error, full, volume, paused, panel, duration, tracks, settings.speed, settings.subtitleDelay]);
+  }, [
+    error,
+    full,
+    mini,
+    volume,
+    paused,
+    panel,
+    drawer,
+    duration,
+    tracks,
+    settings.speed,
+    settings.subtitleDelay,
+    props.what,
+    isSeries,
+    upNext,
+  ]);
 
   if (error) {
     return (
@@ -467,44 +1052,69 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
         <div class="message">
           <h2>This video can't be played</h2>
           <p class="note">{error}</p>
-          <button type="button" class="button" onClick={props.onClose}>Go back</button>
+          <button type="button" class="button" onClick={props.onClose}>
+            Go back
+          </button>
         </div>
       </div>
     );
   }
 
-  const hide = resting && !keepShown;
   const donePct = duration > 0 ? Math.max(0, Math.min(100, (time / duration) * 100)) : 0;
+
+  if (mini) {
+    return (
+      <MiniPlayer
+        paused={paused}
+        donePct={donePct}
+        onExpand={() => void setMiniMode(false)}
+        onTogglePause={() => void api.togglePause()}
+        onClose={props.onClose}
+      />
+    );
+  }
+
+  const hide = resting && !keepShown;
   const bufferedPct = duration > 0 ? Math.max(donePct, Math.min(100, (buffered / duration) * 100)) : 0;
   const subTracks = tracks.filter((t) => t.kind === 'sub');
   const audioTracks = tracks.filter((t) => t.kind === 'audio');
   const hoverChapter = hoverSeek ? chapterAt(chapters, hoverSeek.time) : null;
-  const estBubbleWidth = Math.min(240, Math.max(72, (hoverChapter?.title?.length ?? 0) * 7 + 28));
+  const estTextWidth = Math.min(240, Math.max(72, (hoverChapter?.title?.length ?? 0) * 7 + 28));
+  const estBubbleWidth = hoverImg ? Math.max(176, estTextWidth) : estTextWidth;
   const bubbleWidth = bubbleRef.current?.offsetWidth || estBubbleWidth;
   const bubbleLeft = hoverSeek ? clampBubbleX(hoverSeek.pointerX, hoverSeek.trackWidth, bubbleWidth, 8) : 0;
+  const secondsLeft = upNext && !upNextRefused ? upNextSecondsLeft(time, duration) : null;
+  const showUpNextCard = Boolean(upNext && secondsLeft !== null && !panel && !drawer);
 
   return (
     <div
       class={`player ${hide ? 'resting' : ''}`}
       onMouseMove={wake}
       onMouseDown={(e) => {
-        if (!panel) return;
+        if (!panel && !drawer) return;
         const target = e.target as Element | null;
-        if (target?.closest('.player-panel, [data-panel-trigger]')) return;
+        if (target?.closest('.player-panel, .player-drawer, .menu-popover, [data-panel-trigger], [data-drawer-trigger]')) {
+          return;
+        }
         const onControl = Boolean(target?.closest('button, input'));
         if (!onControl) e.preventDefault();
-        closePanel(!onControl);
+        if (panel) closePanel(!onControl);
+        if (drawer) closeDrawer(!onControl);
       }}
       onWheel={(e) => {
-        if ((e.target as Element | null)?.closest('.player-panel')) return;
+        if ((e.target as Element | null)?.closest('.player-panel, .player-drawer, .menu-popover')) return;
         wake();
         changeVolume(volume + (e.deltaY < 0 ? 5 : -5), true);
       }}
       onDblClick={(e) => {
-        if (e.target === e.currentTarget && !panel) void fullscreen(!full);
+        if (e.target === e.currentTarget && !panel && !drawer) void fullscreen(!full);
       }}
     >
-      {!loaded && <div class="message"><h2 class="pulse">{props.name}</h2></div>}
+      {!loaded && (
+        <div class="message">
+          <h2 class="pulse">{props.name}</h2>
+        </div>
+      )}
 
       <div class={`feedback-pill ${feedback ? 'shown' : ''}`} role="status" aria-live="polite">
         {feedback}
@@ -521,7 +1131,9 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
         <button type="button" class="icon-button" title="Back (Esc)" aria-label="Back" onClick={props.onClose}>
           <ArrowLeft size={22} />
         </button>
-        <span class="name" data-tauri-drag-region>{props.name}</span>
+        <span class="name" data-tauri-drag-region>
+          {props.name}
+        </span>
         <div class="bar-right">
           <button
             type="button"
@@ -596,6 +1208,70 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
         </PlayerPanel>
       )}
 
+      {drawer?.kind === 'sources' && props.what && (
+        <SourcesDrawer
+          key={`sources:${drawer.targetVideo?.id ?? props.what.videoId}`}
+          title={props.what.title}
+          videoId={drawer.targetVideo?.id ?? props.what.videoId}
+          targetVideo={drawer.targetVideo ?? null}
+          initialStreams={drawer.initialStreams ?? null}
+          playingVideoId={props.what.videoId}
+          playingSource={props.what.source}
+          animate={!drawer.byKey}
+          drawerRef={drawerRef}
+          onClose={() => closeDrawer(true)}
+          onPickSource={(videoId, targetVideo, source) => {
+            const currentWhat = props.what;
+            if (!currentWhat || !props.onPlay) return;
+            setDrawer(null);
+            if (targetVideo && targetVideo.id !== currentWhat.videoId) {
+              const displayName = formatEpisodeDisplayName(currentWhat.title.name, targetVideo);
+              props.onPlay(currentWhat.title, videoId, displayName, source);
+            } else {
+              const startMs = Math.max(0, Math.floor(timeRef.current * 1000));
+              props.onPlay(currentWhat.title, videoId, props.name, source, { startMs });
+            }
+          }}
+        />
+      )}
+
+      {drawer?.kind === 'episodes' && props.what && isSeries && (
+        <EpisodesDrawer
+          title={props.what.title}
+          playingVideoId={props.what.videoId}
+          playingSource={props.what.source}
+          detail={detail}
+          detailLoading={detailLoading}
+          detailError={detailError}
+          watchedIds={watchedIds}
+          animate={!drawer.byKey}
+          drawerRef={drawerRef}
+          onRetry={loadSeriesDetail}
+          onClose={() => closeDrawer(true)}
+          onStartEpisode={(video, source) => {
+            const currentWhat = props.what;
+            if (!currentWhat || !props.onPlay) return;
+            setDrawer(null);
+            const displayName = formatEpisodeDisplayName(currentWhat.title.name, video);
+            props.onPlay(currentWhat.title, video.id, displayName, source);
+          }}
+          onOpenSourcesForEpisode={(video, streams) => {
+            openSourcesFor(video, streams, false);
+          }}
+        />
+      )}
+
+      {showUpNextCard && upNext && secondsLeft !== null && (
+        <UpNextCard
+          video={upNext.video}
+          secondsLeft={secondsLeft}
+          autoNext={autoNext}
+          hasSource={Boolean(upNext.source)}
+          onPlayNow={() => goNext(false)}
+          onNotNow={() => setUpNextRefused(true)}
+        />
+      )}
+
       <div
         class="controls"
         onMouseEnter={() => setOverBars(true)}
@@ -608,12 +1284,13 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
             const rect = e.currentTarget.getBoundingClientRect();
             const pointerX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
             const ratio = rect.width > 0 ? pointerX / rect.width : 0;
-            setHoverSeek({ time: ratio * duration, pointerX, trackWidth: rect.width });
+            handleSeekHover(ratio * duration, pointerX, rect.width);
           }}
-          onMouseLeave={() => setHoverSeek(null)}
+          onMouseLeave={clearHover}
         >
           {hoverSeek && duration > 0 && (
-            <div ref={bubbleRef} class="seek-bubble" style={{ left: `${bubbleLeft}px` }}>
+            <div ref={bubbleRef} class={`seek-bubble ${hoverImg ? 'has-img' : ''}`} style={{ left: `${bubbleLeft}px` }}>
+              {hoverImg && <img class="seek-bubble-img" src={hoverImg} width={160} height={90} alt="" />}
               <span class="seek-bubble-time">{clock(hoverSeek.time)}</span>
               {hoverChapter?.title && <span class="seek-bubble-chapter">{hoverChapter.title}</span>}
             </div>
@@ -621,10 +1298,11 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
           <div class="seek-rail" aria-hidden="true">
             <div class="seek-buffered" style={{ width: `${bufferedPct}%` }} />
             <div class="seek-played" style={{ width: `${donePct}%` }} />
-            {duration > 0 && chapters.map((ch, idx) => {
-              if (ch.time <= 0 || ch.time >= duration) return null;
-              return <i key={idx} class="seek-tick" style={{ left: `${(ch.time / duration) * 100}%` }} />;
-            })}
+            {duration > 0 &&
+              chapters.map((ch, idx) => {
+                if (ch.time <= 0 || ch.time >= duration) return null;
+                return <i key={idx} class="seek-tick" style={{ left: `${(ch.time / duration) * 100}%` }} />;
+              })}
           </div>
           <div class="seek-thumb" style={{ left: `${donePct}%` }} aria-hidden="true" />
           <input
@@ -643,6 +1321,7 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
             onInput={(e) => {
               const t = +e.currentTarget.value;
               setTime(t);
+              timeRef.current = t;
               void api.seekTo(t);
             }}
           />
@@ -662,7 +1341,7 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
             <button
               type="button"
               class="icon-button"
-              title="Back 10 seconds (←)"
+              title="Back 10 seconds (Left)"
               aria-label="Back 10 seconds"
               onClick={() => void api.seekBy(-SKIP)}
             >
@@ -671,7 +1350,7 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
             <button
               type="button"
               class="icon-button"
-              title="Forward 10 seconds (→)"
+              title="Forward 10 seconds (Right)"
               aria-label="Forward 10 seconds"
               onClick={() => void api.seekBy(SKIP)}
             >
@@ -708,15 +1387,62 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
               title={showRemaining ? 'Show elapsed time' : 'Show time remaining'}
               onClick={toggleTimeDisplay}
             >
-              {showRemaining && duration > 0
-                ? formatRemaining(time, duration, settings.speed, Date.now())
-                : `${clock(time)} / ${clock(duration)}`}
+              <time>
+                {showRemaining && duration > 0
+                  ? formatRemaining(time, duration, settings.speed, Date.now())
+                  : `${clock(time)} / ${clock(duration)}`}
+              </time>
             </button>
           </div>
 
           <div class="line-right">
+            {isSeries && (
+              <button
+                ref={(el) => {
+                  triggerRefs.current.episodes = el;
+                }}
+                type="button"
+                data-drawer-trigger="episodes"
+                class={`icon-button ${drawer?.kind === 'episodes' ? 'active' : ''}`}
+                title="Episodes (E)"
+                aria-label="Episodes"
+                aria-expanded={drawer?.kind === 'episodes'}
+                onClick={() => toggleDrawer('episodes', false)}
+              >
+                <ListVideo size={20} />
+              </button>
+            )}
+            {props.what && (
+              <button
+                ref={(el) => {
+                  triggerRefs.current.sources = el;
+                }}
+                type="button"
+                data-drawer-trigger="sources"
+                class={`icon-button ${drawer?.kind === 'sources' ? 'active' : ''}`}
+                title="Sources (O)"
+                aria-label="Sources"
+                aria-expanded={drawer?.kind === 'sources'}
+                onClick={() => toggleDrawer('sources', false)}
+              >
+                <Layers size={20} />
+              </button>
+            )}
+            {props.what && upNext && (
+              <button
+                type="button"
+                class="icon-button"
+                title="Next episode (N)"
+                aria-label="Next episode"
+                onClick={() => goNext(false)}
+              >
+                <SkipForward size={20} />
+              </button>
+            )}
             <button
-              ref={(el) => { triggerRefs.current.subtitles = el; }}
+              ref={(el) => {
+                triggerRefs.current.subtitles = el;
+              }}
               type="button"
               data-panel-trigger="subtitles"
               class={`icon-button ${panel?.kind === 'subtitles' ? 'active' : ''}`}
@@ -728,7 +1454,9 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
               <Subtitles size={20} />
             </button>
             <button
-              ref={(el) => { triggerRefs.current.audio = el; }}
+              ref={(el) => {
+                triggerRefs.current.audio = el;
+              }}
               type="button"
               data-panel-trigger="audio"
               class={`icon-button ${panel?.kind === 'audio' ? 'active' : ''}`}
@@ -740,7 +1468,9 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
               <AudioLines size={20} />
             </button>
             <button
-              ref={(el) => { triggerRefs.current.playback = el; }}
+              ref={(el) => {
+                triggerRefs.current.playback = el;
+              }}
               type="button"
               data-panel-trigger="playback"
               class={`icon-button ${panel?.kind === 'playback' ? 'active' : ''}`}
@@ -750,6 +1480,15 @@ export function Player(props: { name: string; startPlay?: () => Promise<void>; o
               onClick={() => togglePanel('playback', false)}
             >
               <SlidersHorizontal size={20} />
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              title="Mini player (P)"
+              aria-label="Mini player"
+              onClick={() => void setMiniMode(true)}
+            >
+              <PictureInPicture2 size={20} />
             </button>
           </div>
         </div>

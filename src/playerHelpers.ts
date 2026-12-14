@@ -1,9 +1,22 @@
 /** Pure helpers for the player: track/codec formatting, chapters, timing, speed, stats. */
 
-import type { AddonSubtitle, Chapter, FitMode, PlayerStats, Track } from './api';
+import type { AddonSubtitle, Chapter, FitMode, PlayerSetting, PlayerStats, StreamItem, Title, Track, Video } from './api';
 import { clock } from './shell';
+import { isDirect, languageName as flagLanguageName, pickBest } from './sources';
 
 export type PanelKind = 'subtitles' | 'audio' | 'playback';
+export type DrawerKind = 'sources' | 'episodes';
+
+export interface PlayingWhat {
+  title: Title;
+  videoId: string;
+  source: StreamItem;
+}
+
+export const UP_NEXT_MIN_DURATION = 300;
+export const UP_NEXT_WINDOW = 30;
+export const HOVER_STEP_SECONDS = 10;
+export const PREVIOUS_RESTART_SECONDS = 10;
 
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -42,6 +55,19 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   speed: 1,
   fit: 'fit',
 };
+
+/** The choices that go on in the next video, where they differ from mpv's start. Speed is kept by the backend. */
+export function keptSettings(s: PlayerSettings): PlayerSetting[] {
+  const out: PlayerSetting[] = [];
+  if (s.subtitleSize !== 100) out.push({ kind: 'subtitleSize', value: s.subtitleSize / 100 });
+  if (s.subtitleHeight) out.push({ kind: 'subtitlePosition', value: 100 - s.subtitleHeight });
+  if (s.subtitleBox) out.push({ kind: 'subtitleBox', value: true });
+  if (s.nightMode) out.push({ kind: 'nightMode', value: true });
+  if (s.dialogueBoost) out.push({ kind: 'dialogueBoost', value: true });
+  if (s.audioDevice) out.push({ kind: 'audioDevice', value: s.audioDevice });
+  if (s.fit !== 'fit') out.push({ kind: 'fit', value: s.fit });
+  return out;
+}
 
 const LANG_NAMES: Record<string, string> = {
   en: 'English', eng: 'English',
@@ -362,4 +388,160 @@ export function buildStatsRows(stats: PlayerStats | null): StatRow[] {
     rows.push({ label: 'Peers', value: String(stats.torrent.peers) });
   }
   return rows;
+}
+
+const FLAG_RE = /[\u{1F1E6}-\u{1F1FF}]{2}/gu;
+
+/** True when two StreamItems represent the same source entry. */
+export function isSameSource(a: StreamItem, b: StreamItem): boolean {
+  if (a.addonName && b.addonName && a.addonName !== b.addonName) return false;
+  if (a.infoHash && b.infoHash) {
+    return (
+      a.infoHash.toLowerCase() === b.infoHash.toLowerCase() &&
+      (a.fileIdx ?? -1) === (b.fileIdx ?? -1)
+    );
+  }
+  if (a.url && b.url) {
+    return a.url === b.url;
+  }
+  if (a.infoHash || b.infoHash || a.url || b.url) return false;
+  return (a.name ?? '') === (b.name ?? '') && (a.title ?? '') === (b.title ?? '');
+}
+
+export function qualityPrefFromSource(source: StreamItem): string {
+  const q = source.facts.quality;
+  if (q === 4) return '4k';
+  if (q === 3) return '1080p';
+  if (q === 2) return '720p';
+  if (q === 1) return '480p';
+  return '';
+}
+
+export function languagesFromSource(source: StreamItem): string[] {
+  const text = `${source.name ?? ''}\n${source.title ?? ''}`;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of text.matchAll(FLAG_RE)) {
+    const name = flagLanguageName(m[0]);
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+/** Picks the best matching source for another episode using pickBest, or null when the user should pick. */
+export function matchEpisodeSource(playing: StreamItem, candidates: readonly StreamItem[]): StreamItem | null {
+  const playable = candidates.filter((s) => Boolean(s.url) || Boolean(s.infoHash));
+  if (playable.length === 0) return null;
+
+  const prefQ = qualityPrefFromSource(playing);
+  const prefLangs = languagesFromSource(playing);
+
+  let picked: StreamItem | null = null;
+  if (playing.bingeGroup) {
+    const sameBinge = playable.filter((s) => s.bingeGroup === playing.bingeGroup);
+    if (sameBinge.length > 0) {
+      picked = pickBest(sameBinge, prefQ, prefLangs);
+    }
+  }
+  if (!picked) {
+    picked = pickBest(playable, prefQ, prefLangs);
+  }
+  if (!picked) return null;
+
+  if (picked.facts.heavy && !playing.facts.heavy) return null;
+  if (!isDirect(picked) && picked.facts.seeders !== null && picked.facts.seeders <= 0) return null;
+  if (
+    playing.facts.quality > 0 &&
+    picked.facts.quality > 0 &&
+    Math.abs(picked.facts.quality - playing.facts.quality) > 1
+  ) {
+    return null;
+  }
+  return picked;
+}
+
+/** Unique season numbers in watching order: season 1 first, specials (0) last. */
+export function sortSeasons(videos: readonly Video[]): number[] {
+  const set = new Set(videos.map((v) => v.season));
+  return [...set].sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
+}
+
+export function episodesInSeason(videos: readonly Video[], season: number): Video[] {
+  return videos.filter((v) => v.season === season).sort((a, b) => a.episode - b.episode);
+}
+
+/** The regular episode before `videoId` in watching order, or null if none (or in specials). */
+export function episodeBefore(videos: readonly Video[], videoId: string): Video | null {
+  const regular = videos
+    .filter((v) => v.season !== 0)
+    .sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const pos = regular.findIndex((v) => v.id === videoId);
+  return pos > 0 ? regular[pos - 1] : null;
+}
+
+export function formatEpisodeDisplayName(
+  titleName: string,
+  video: Pick<Video, 'season' | 'episode' | 'title'>,
+): string {
+  const code = `S${video.season} E${video.episode}`;
+  const epTitle = video.title?.trim();
+  return epTitle ? `${titleName} · ${code} ${epTitle}` : `${titleName} · ${code}`;
+}
+
+export function formatEpisodeShort(video: Pick<Video, 'season' | 'episode' | 'title'>): string {
+  const code = `S${video.season} E${video.episode}`;
+  const epTitle = video.title?.trim();
+  return epTitle ? `${code} · ${epTitle}` : code;
+}
+
+/** Seconds left in the Up Next window (last 30 s when duration > 5 min), or null outside it. */
+export function upNextSecondsLeft(time: number, duration: number): number | null {
+  if (!Number.isFinite(time) || !Number.isFinite(duration)) return null;
+  if (duration <= UP_NEXT_MIN_DURATION || time < 0) return null;
+  const remaining = duration - time;
+  if (remaining > UP_NEXT_WINDOW || remaining < 0) return null;
+  return Math.max(0, Math.ceil(remaining));
+}
+
+export function shouldAutoAdvance(opts: {
+  hasUpNext: boolean;
+  refused: boolean;
+  autoNext: boolean;
+  duration: number;
+}): boolean {
+  return opts.hasUpNext && !opts.refused && opts.autoNext && opts.duration > UP_NEXT_MIN_DURATION;
+}
+
+/** Quantizes a hover timestamp into 10-second buckets for caching. */
+export function hoverBucket(seconds: number, duration?: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  const clamped =
+    duration !== undefined && Number.isFinite(duration) && duration > 0
+      ? Math.min(seconds, duration)
+      : seconds;
+  return Math.floor(clamped / HOVER_STEP_SECONDS) * HOVER_STEP_SECONDS;
+}
+
+export function previousAction(time: number): 'restart' | 'previous' {
+  return Number.isFinite(time) && time > PREVIOUS_RESTART_SECONDS ? 'restart' : 'previous';
+}
+
+const NON_TEXT_INPUT_TYPES = new Set(['range', 'button', 'checkbox', 'radio', 'submit', 'reset']);
+
+/** True when a text entry field has focus, so letter shortcuts should not hijack typing. */
+export function isTextInput(
+  el: { tagName?: string; type?: string; isContentEditable?: boolean } | null | undefined,
+): boolean {
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = (el.type ?? 'text').toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return false;
 }
