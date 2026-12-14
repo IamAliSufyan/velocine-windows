@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { currentMonitor, getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
   Search,
   Settings as Cog,
   Square,
+  Tv,
   X,
 } from 'lucide-preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -36,6 +37,8 @@ import {
 import { Home } from './Home';
 import { Library } from './Library';
 import { friendlyError } from './pages';
+import { activeOverlay, bigZoom, sendKey, useGamepad } from './gamepad';
+import { enterFullscreen, leaveFullscreen } from './fullscreen';
 import { type Command, Palette } from './Palette';
 import { Player } from './Player';
 import { ProfileButton, ProfileGate } from './Profiles';
@@ -78,6 +81,9 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     newHistory({ name: start.signedIn || start.prefs.offline === 'yes' ? 'home' : 'signin' }),
   );
   const [palette, setPalette] = useState(false);
+  const [big, setBig] = useState(false);
+  const fullscreenScreen = useRef(prefs.fullscreenScreen);
+  fullscreenScreen.current = prefs.fullscreenScreen;
   const [playing, setPlaying] = useState<Playback | null>(() =>
     start.file ? { key: `file:${start.file}`, name: start.file, startPlay: api.playFile } : null,
   );
@@ -209,6 +215,24 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     setHistory((h) => move(h, by));
   }, []);
 
+  // Big screen: full screen with everything larger, until it's turned off or the app closes.
+  useEffect(() => {
+    if (!big) return;
+    document.documentElement.dataset.big = 'yes';
+    void enterFullscreen(fullscreenScreen.current)
+      .then(currentMonitor)
+      .then((m) => m && getCurrentWebview().setZoom(bigZoom(m.size.width / m.scaleFactor)))
+      .catch((e) => {
+        setBig(false);
+        toast(friendlyError(e, "Big screen didn't open."));
+      });
+    return () => {
+      delete document.documentElement.dataset.big;
+      void getCurrentWebview().setZoom(1);
+      void leaveFullscreen();
+    };
+  }, [big]);
+
   const checkServer = useCallback(() => void api.serverOnline().then(setOnline, () => setOnline(false)), []);
 
   const pickTheme = useCallback((id: string) => updatePref('theme', id), [updatePref]);
@@ -250,6 +274,11 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && big && !playing && page.name === 'home') {
+        e.preventDefault();
+        setBig(false);
+        return;
+      }
       const lower = e.key.toLowerCase();
       const name = (e.ctrlKey ? 'ctrl+' : '') + e.key;
       if (e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -340,7 +369,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
       removeEventListener('mouseup', onMouse);
       removeEventListener('contextmenu', onMenu);
     };
-  }, [playing, palette, preview, asking, page.name, history, go, step]);
+  }, [playing, palette, preview, asking, page.name, history, go, step, big]);
 
   // Restore saved scroll position when navigating Back / Forward, or scroll to top on new pages.
   useEffect(() => {
@@ -585,6 +614,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     () => [
       ...TABS.map((t) => ({ name: `Go to ${t.label}`, run: () => go({ name: t.name }) })),
       { name: 'Open Settings', run: () => go({ name: 'settings' }) },
+      { name: 'Big screen', run: () => setBig((on) => !on) },
       { name: narrow ? 'Expand the side bar' : 'Collapse the side bar', run: toggleRail },
       {
         name: 'Pause all downloads',
@@ -617,6 +647,25 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     [narrow, signedIn, prefs.hero, go, toggleRail, pickTheme, accountChanged, updatePref, downloadsStore, downloadItems],
   );
 
+  useGamepad({
+    playing: Boolean(playing),
+    big,
+    onBack: () => {
+      if (activeOverlay()) sendKey('Escape', document.activeElement ?? window);
+      else if (preview) setPreview(null);
+      else if (palette) setPalette(false);
+      else if (canGoBack(history)) step(-1);
+    },
+    onSearch: () => setPalette(true),
+    onSwitchPage: (delta) => {
+      const tabs = TABS.filter((tab) => tab.name !== 'calendar' || showCalendar).map((tab) => tab.name);
+      const index = tabs.indexOf(page.name as (typeof tabs)[number]);
+      const next = index < 0 ? (delta > 0 ? 0 : tabs.length - 1) : (index + delta + tabs.length) % tabs.length;
+      go({ name: tabs[next] });
+    },
+    onToggleBig: () => setBig((on) => !on),
+  });
+
   // Closing to the tray ends the video.
   useEffect(() => {
     const stop = listen('player-closed', () => {
@@ -637,6 +686,12 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
   // Capture Escape and block player/app shortcuts while the close dialog is open.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F11' && !playing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setBig((on) => !on);
+        return;
+      }
       if (!askCloseOpenRef.current) return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -648,7 +703,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
+  }, [playing]);
 
   const handleCloseToTray = useCallback(async (always: boolean) => {
     if (always) {
@@ -711,6 +766,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
           autoNext={prefs.autoNext !== 'no'}
           skipStep={normalizeSkipStep(prefs.skipStep)}
           fullscreenScreen={prefs.fullscreenScreen}
+          big={big}
           skipMode={normalizeSkipMode(prefs.skipMode)}
           subtitlesOff={prefs.subtitles === 'off'}
           onPlay={(title, videoId, name, source, opts) =>
@@ -805,6 +861,15 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
         >
           <Cog size={18} />
           <span>Settings</span>
+        </button>
+        <button
+          title={narrow ? 'Big screen (F11)' : undefined}
+          aria-label="Big screen"
+          aria-pressed={big}
+          onClick={() => setBig((on) => !on)}
+        >
+          <Tv size={18} />
+          <span>Big screen</span>
         </button>
         <button
           title={narrow ? 'Expand' : undefined}

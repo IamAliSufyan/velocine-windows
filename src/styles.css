@@ -30,6 +30,11 @@ button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+:root[data-big='yes'] :focus {
+  outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); transition: none; scroll-margin: 12px;
+}
+/* Room for the ring, which the row would cut off. */
+:root[data-big='yes'] .row-track { margin: -4px -4px 0; padding: 6px 6px 10px; }
 h1 { font-size: 26px; line-height: 32px; font-weight: 700; letter-spacing: -0.015em; color: var(--text); }
 h2 { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 

@@ -120,6 +120,8 @@ export function Player(props: {
   autoNext?: boolean;
   skipStep: number;
   fullscreenScreen?: string;
+  /** Big-screen mode: the app is full screen already and stays that way. */
+  big: boolean;
   skipMode: SkipMode;
   subtitlesOff: boolean;
   onPlay?: (
@@ -188,6 +190,8 @@ export function Player(props: {
   const upNextAskedRef = useRef(false);
   const fullscreenScreenRef = useRef(props.fullscreenScreen);
   fullscreenScreenRef.current = props.fullscreenScreen;
+  const bigRef = useRef(props.big);
+  bigRef.current = props.big;
   const listenerReadyRef = useRef<Promise<unknown>>(Promise.resolve());
   const detailTitleKeyRef = useRef('');
   const detailSeqRef = useRef(0);
@@ -360,6 +364,7 @@ export function Player(props: {
   }
 
   async function fullscreen(on: boolean) {
+    if (bigRef.current) return;
     if (on && miniRef.current) {
       await api.setMini(false);
       setMini(false);
@@ -371,7 +376,7 @@ export function Player(props: {
   }
 
   async function setMiniMode(on: boolean) {
-    if (on === miniRef.current) return;
+    if (on === miniRef.current || bigRef.current) return;
     if (on) {
       if (fullRef.current) {
         await leaveFullscreen();
@@ -731,7 +736,7 @@ export function Player(props: {
       clearTimeout(hoverTimerRef.current);
       prevLookupSeqRef.current += 1;
       void stop.then((s) => s());
-      void leaveFullscreen();
+      if (!bigRef.current) void leaveFullscreen();
       void api.closePlayer();
       void api.taskbarButtons(false, false, false, false);
     };

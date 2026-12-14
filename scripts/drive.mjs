@@ -598,6 +598,45 @@ await slow(false);
 await page.key('4', 52, CTRL);
 await press('.downloads-page', 'Clear finished', 60);
 await until('the empty downloads page', () => has('.downloads-page .empty'));
+await step('big screen and gamepad', async () => {
+  await page.key('1', 49, CTRL);
+  await page.home();
+  const width = await page.run('innerWidth');
+  await page.key('F11', 122);
+  await until('everything larger', () => page.run(`document.documentElement.dataset.big === 'yes' && devicePixelRatio >= 1.25`));
+  await sleep(1500);
+  // A gamepad made of plain data: the test machine has none.
+  await page.run(`(() => {
+    const pad = { connected: true, index: 0, axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+    navigator.getGamepads = () => [pad];
+    document.hasFocus = () => true;
+    window.pressPad = async (i) => {
+      const wait = () => new Promise((r) => setTimeout(r, 120));
+      pad.buttons[i].pressed = true; await wait();
+      pad.buttons[i].pressed = false; await wait();
+    };
+    window.dispatchEvent(new Event('gamepadconnected'));
+  })()`);
+  const pad = (button) => page.run(`window.pressPad(${button})`);
+  const focused = () => page.run(`(() => { const e = document.activeElement; return e.getAttribute('aria-label') || e.innerText || e.tagName; })()`);
+  await page.run('document.activeElement.blur()');
+  await pad(13);
+  const first = await focused();
+  await pad(15);
+  const second = await focused();
+  expect(`the pad moves the focus (${first} to ${second})`, first !== 'BODY' && first !== second);
+  picture('45-big-screen');
+  await pad(5);
+  await until('the next page', () => page.run(`document.querySelector('[aria-current="page"]')?.innerText.includes('Discover')`));
+  await pad(3);
+  await until('the search', () => has('.palette'));
+  await pad(1);
+  await until('the search to close', async () => !(await has('.palette')));
+  picture('46-big-screen-discover');
+  await page.key('F11', 122);
+  await until('the normal window', () => page.run(`!document.documentElement.dataset.big && innerWidth === ${width}`));
+  expect('big screen leaves the window as it was', true);
+});
 await step('profiles', async () => {
   const pin = async (code) => {
     await until('the PIN', () => has('.profile-gate .pin'));
