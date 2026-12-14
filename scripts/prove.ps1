@@ -11,8 +11,13 @@ Start-Process $setup.FullName '/S' -Wait
 $exe = "$env:LOCALAPPDATA/Velocine/velocine-windows.exe"
 if (-not (Test-Path $exe)) { throw 'The installer did not put the app where it belongs.' }
 
+# WebView2 ignores its environment variable in programs run as administrator, as on GitHub, but follows this policy.
+$policy = 'HKLM:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+New-Item $policy -Force | Out-Null
+Set-ItemProperty $policy 'velocine-windows.exe' '--remote-debugging-port=9222'
 node "$PSScriptRoot/drive.mjs" $exe $proof
 $used = $LASTEXITCODE
+Remove-Item $policy
 if ($used) {
   Get-Process velocine-windows -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 3

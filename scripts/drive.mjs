@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 
 const [exe, folder] = process.argv.slice(2);
-const PORT = 9222;
+const PORT = 9222; // opened by prove.ps1
 const video = resolve(import.meta.dirname, 'media/test-pattern.mp4');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -20,10 +20,7 @@ async function until(what, check, seconds = 20) {
 }
 
 async function open(...args) {
-  const app = spawn(exe, args, {
-    stdio: 'inherit',
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
-  });
+  const app = spawn(exe, args, { stdio: 'inherit' });
   let answer = 'nothing';
   app.on('exit', (code) => { answer = `the app ended with ${code}`; });
   const target = await until('the page', async () => {
