@@ -24,10 +24,17 @@ async function open(...args) {
     stdio: 'inherit',
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   });
+  let answer = 'nothing';
+  app.on('exit', (code) => { answer = `the app ended with ${code}`; });
   const target = await until('the page', async () => {
-    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-    return targets.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
-  }, 60);
+    const targets = await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json()).catch((e) => void (answer = String(e.cause ?? e)));
+    if (targets) answer = JSON.stringify(targets);
+    return targets?.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
+  }, 60).catch((e) => {
+    console.log(`The debug port answered: ${answer}`);
+    console.log(execFileSync('pwsh', ['-NoProfile', '-Command', "(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\").CommandLine"]).toString());
+    throw e;
+  });
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = no; });
   const waiting = new Map();
@@ -86,6 +93,13 @@ const CTRL = 2;
 const ALT = 1;
 const ESC = ['Escape', 27];
 const HOME = 'Continue watching and';
+
+// Node ends the app when it ends itself, so the picture of a failure is taken first.
+process.on('uncaughtException', (e) => {
+  console.error(e);
+  picture('failure');
+  process.exit(1);
+});
 
 // 1. First start, the palette, a title, settings
 let page = await open();

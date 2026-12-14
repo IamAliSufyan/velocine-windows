@@ -14,7 +14,6 @@ if (-not (Test-Path $exe)) { throw 'The installer did not put the app where it b
 node "$PSScriptRoot/drive.mjs" $exe $proof
 $used = $LASTEXITCODE
 if ($used) {
-  & "$PSScriptRoot/screenshot.ps1" "$proof/failure.png"
   Get-Process velocine-windows -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep 3
 }
