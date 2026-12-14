@@ -138,7 +138,7 @@ describe('test-server', () => {
   it('serves initial library with in-progress items and watched bitfield, and records datastorePut', async () => {
     const allRes = await httpsReq('POST', '/api/datastoreGet', { authKey, collection: 'libraryItem', ids: [], all: true });
     const items = JSON.parse(allRes.body).result;
-    assert.equal(items.length, 12);
+    assert.equal(items.length, 15);
 
     const inProgress = items.filter((i) => i.state?.timeOffset > 0);
     assert.equal(inProgress.length, 3);

@@ -531,6 +531,16 @@ await step('downloaded file from everywhere', async () => {
   picture('34c-continue-watching');
   expect('Continue Watching shows names', true);
 });
+await step('calendar', async () => {
+  await page.key('5', 53, CTRL);
+  await until('the calendar', () => page.run(`document.querySelectorAll('.cal-card:not(.skeleton)').length >= 3`));
+  await sleep(1500);
+  picture('40-calendar');
+  expect('a season that comes out at once is one entry', await page.run(`[...document.querySelectorAll('.cal-card')].some((c) => c.innerText.includes('S1 E1–4'))`));
+  await page.run(`document.querySelector('.cal-day.today .cal-entry').click()`);
+  await page.see('Weekly Test Show');
+  expect('the calendar opens its titles', true);
+});
 await step('download a season', async () => {
   await slow(true);
   await openSeries();

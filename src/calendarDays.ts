@@ -26,6 +26,8 @@ export interface DayEntry {
   first: Release;
   /** "S2 E3", "S2 E1–8" for a whole season, "Film". */
   label: string;
+  /** The episode's name, when the entry is one episode. */
+  name: string | null;
 }
 
 /** The releases by day. Episodes of one season that come out together are one entry. */
@@ -44,7 +46,11 @@ export function byDay(releases: readonly Release[]): Map<string, DayEntry[]> {
       [...groups.values()].map((list) => {
         const [first, last] = [list[0], list[list.length - 1]];
         const episodes = first === last ? first.episode : `${first.episode}–${last.episode}`;
-        return { first, label: first.season > 0 ? `S${first.season} E${episodes}` : 'Film' };
+        return {
+          first,
+          label: first.season > 0 ? `S${first.season} E${episodes}` : 'Film',
+          name: first === last ? first.episodeName : null,
+        };
       }),
     ]),
   );

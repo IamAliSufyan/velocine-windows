@@ -153,6 +153,28 @@ for (let n = 1; n <= 12; n++) {
   seriesById.set(id, s);
 }
 
+// For the Calendar: dates around today. In no catalog, only in the library.
+const today = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+function makeUpcoming(id, type, name, days) {
+  const released = (day) => new Date(today + day * DAY_MS).toISOString();
+  const meta = {
+    ...(type === 'series' ? seriesById.get('tt9900002') : movieById.get('tt0010323')),
+    id,
+    type,
+    name,
+    poster: `${CINEMETA}/img/poster/${id}.svg`,
+    background: `${CINEMETA}/img/backdrop/${id}.svg`,
+    releaseInfo: type === 'series' ? '2026-' : '2027',
+  };
+  if (type === 'series') {
+    meta.videos = makeEpisodes(id, 1, days.length).map((v, i) => ({ ...v, released: released(days[i]) }));
+  } else {
+    meta.released = released(days[0]);
+  }
+  (type === 'series' ? seriesById : movieById).set(id, meta);
+  return makeLibraryItem(meta, { mtime: '2026-11-30T12:00:00.000Z' });
+}
+
 // Matches src-tauri/src/stremio/watched.rs (anchorId:anchorLen:base64(zlib(bits))).
 function encodeWatched(ids, count) {
   const raw = Buffer.alloc(Math.ceil(ids.length / 8));
@@ -258,6 +280,9 @@ const initialLibrary = [
     flaggedWatched: 1,
   }),
   makeLibraryItem(seriesById.get('tt9900002'), { mtime: '2026-12-01T12:00:00.000Z' }),
+  makeUpcoming('tt9910001', 'series', 'Weekly Test Show', [-14, -7, 0, 7, 14]),
+  makeUpcoming('tt9910002', 'series', 'Whole Season Test Show', [3, 3, 3, 3]),
+  makeUpcoming('tt9910003', 'movie', 'Coming Test Film', [5]),
 ];
 
 const library = new Map(initialLibrary.map((item) => [item._id, item]));

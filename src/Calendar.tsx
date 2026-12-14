@@ -2,6 +2,7 @@ import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import * as api from './api';
 import { byDay, type DayEntry, daysFrom, localDay, monthDays } from './calendarDays';
+import { ScrollRow } from './Home';
 
 const SHOWN = 3;
 
@@ -74,22 +75,19 @@ export function Calendar(props: {
   return (
     <div class="calendar-page">
       {monthsAway === 0 && (!releases || soon.length > 0) && (
-        <section class="cal-soon" aria-label="This week">
-          <h2>This week</h2>
-          <div class="cal-cards">
+        <ScrollRow title="This week" count={releases ? soon.length : undefined}>
             {!releases && [0, 1, 2].map((n) => <div key={n} class="cal-card skeleton" />)}
             {soon.map(({ d, entry }) => (
-              <button type="button" key={`${localDay(d)}:${entry.first.videoId}`} class="cal-card" onClick={() => openEntry(entry)}>
-                {entry.first.image && <img src={entry.first.image} alt="" loading="lazy" onError={(e) => e.currentTarget.remove()} />}
-                <span class={`cal-when ${localDay(d) === today ? 'today' : ''}`}>{dayName(d)}</span>
-                <span class="cal-card-text">
-                  <strong>{entry.first.title.name}</strong>
-                  <span>{[entry.label, entry.first.episodeName].filter(Boolean).join(' · ')}</span>
-                </span>
-              </button>
+            <button type="button" key={`${localDay(d)}:${entry.first.videoId}`} class="cal-card" onClick={() => openEntry(entry)}>
+              {entry.first.image && <img src={entry.first.image} alt="" loading="lazy" onError={(e) => e.currentTarget.remove()} />}
+              <span class={`cal-when ${localDay(d) === today ? 'today' : ''}`}>{dayName(d)}</span>
+              <span class="cal-card-text">
+                <strong>{entry.first.title.name}</strong>
+                <span>{[entry.label, entry.name].filter(Boolean).join(' · ')}</span>
+              </span>
+            </button>
             ))}
-          </div>
-        </section>
+        </ScrollRow>
       )}
 
       <header class="cal-head">
@@ -121,7 +119,7 @@ export function Calendar(props: {
                   type="button"
                   key={entry.first.videoId}
                   class="cal-entry"
-                  title={[entry.first.title.name, entry.label, entry.first.episodeName].filter(Boolean).join(' · ')}
+                  title={[entry.first.title.name, entry.label, entry.name].filter(Boolean).join(' · ')}
                   onClick={() => openEntry(entry)}
                 >
                   <strong>{entry.first.title.name}</strong>
