@@ -232,7 +232,7 @@ pub fn search(
     Ok(parse_metas(&res))
 }
 
-fn parse_metas(res: &Value) -> Vec<MetaItem> {
+pub(crate) fn parse_metas(res: &Value) -> Vec<MetaItem> {
     res.get("metas")
         .and_then(Value::as_array)
         .map(|arr| {

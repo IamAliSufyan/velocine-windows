@@ -64,6 +64,30 @@ pub fn library(key: &str) -> Result<Vec<LibraryItem>, String> {
     parse_library(&res)
 }
 
+pub fn library_item(key: &str, id: &str) -> Result<Option<Value>, String> {
+    require_auth(key)?;
+    let body = json!({
+        "authKey": key,
+        "collection": "libraryItem",
+        "ids": [id],
+        "all": false
+    });
+    let res = http::post_json(&format!("{STREMIO_API}datastoreGet"), &body, API_TIMEOUT)?;
+    parse_library_item(&res)
+}
+
+pub fn put_library_item(key: &str, item: Value) -> Result<(), String> {
+    require_auth(key)?;
+    let body = json!({
+        "authKey": key,
+        "collection": "libraryItem",
+        "changes": [item]
+    });
+    let res = http::post_json(&format!("{STREMIO_API}datastorePut"), &body, API_TIMEOUT)?;
+    extract_result(&res)?;
+    Ok(())
+}
+
 pub fn new_link_code() -> Result<LinkCode, String> {
     let res = http::get_json(&format!("{LINK_API}create?type=Create"), LINK_TIMEOUT)?;
     parse_link_create(&res, now_ms()).ok_or_else(|| "No link code".to_string())
@@ -103,6 +127,16 @@ pub fn parse_library(res: &Value) -> Result<Vec<LibraryItem>, String> {
         })
         .unwrap_or_default();
     Ok(items)
+}
+
+pub fn parse_library_item(res: &Value) -> Result<Option<Value>, String> {
+    check_error(res)?;
+    Ok(res
+        .get("result")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .filter(|v| v.is_object())
+        .cloned())
 }
 
 pub fn parse_link_create(res: &Value, now_ms: i64) -> Option<LinkCode> {
@@ -208,6 +242,35 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
 
     let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
     Some(secs * 1000 + ms)
+}
+
+// Formats epoch milliseconds as ISO-8601 UTC matching Java Instant.toString().
+pub(crate) fn format_iso_ms(epoch_ms: i64) -> String {
+    let total_secs = epoch_ms.div_euclid(1000);
+    let ms = epoch_ms.rem_euclid(1000);
+    let days = total_secs.div_euclid(86_400);
+    let sod = total_secs.rem_euclid(86_400);
+    let hour = sod / 3600;
+    let min = (sod % 3600) / 60;
+    let sec = sod % 60;
+
+    // Howard Hinnant's civil-from-days algorithm.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+
+    if ms == 0 {
+        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}Z")
+    } else {
+        format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}.{ms:03}Z")
+    }
 }
 
 fn parse_digits(bytes: &[u8]) -> Option<i64> {
@@ -345,5 +408,20 @@ mod tests {
         assert_eq!(parse_iso_ms("2026-12-14T12:00:00Z"), Some(1_797_249_600_000));
         assert_eq!(parse_iso_ms("2026-12-14T14:00:00+02:00"), Some(1_797_249_600_000));
         assert_eq!(parse_iso_ms("not-a-date"), None);
+        assert_eq!(format_iso_ms(1_765_300_000_000), "2025-12-09T17:06:40Z");
+        assert_eq!(format_iso_ms(1250), "1970-01-01T00:00:01.250Z");
+    }
+
+    #[test]
+    fn parses_single_library_item_and_rejects_empty_key() {
+        let got = parse_library_item(&json!({
+            "result": [{"_id": "tt0013442", "type": "movie", "name": "Nosferatu"}]
+        }))
+        .expect("ok");
+        assert_eq!(got.expect("item")["_id"], "tt0013442");
+        assert!(parse_library_item(&json!({"result": []})).expect("empty").is_none());
+        assert!(parse_library_item(&json!({"error": {"message": "Denied"}})).is_err());
+        assert_eq!(library_item("", "tt0013442").unwrap_err(), "Not signed in");
+        assert_eq!(put_library_item("", json!({})).unwrap_err(), "Not signed in");
     }
 }

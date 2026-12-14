@@ -23,6 +23,8 @@ ureq = { version = "3", default-features = false, features = ["json", "native-tl
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 libloading = "0.9.1"
 tauri-plugin-single-instance = "2"
+flate2 = "1.1.11"
+base64 = "0.23.1"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

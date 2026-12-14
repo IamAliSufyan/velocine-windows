@@ -2,8 +2,14 @@ pub mod account;
 pub mod addon;
 pub mod library;
 pub mod meta;
+pub mod next;
+pub mod progress;
+pub mod rows;
 pub mod search;
+pub mod season_plan;
 pub mod server;
+pub mod streams;
+pub mod watched;
 
 use serde_json::Value;
 
