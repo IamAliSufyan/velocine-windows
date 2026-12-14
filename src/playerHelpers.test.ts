@@ -186,7 +186,7 @@ describe('stats rows', () => {
       audioChannels: '5.1',
       videoBitrate: 18_400_000,
       cacheSeconds: 12.4,
-      hdr: 'pq / bt.2020',
+      hdr: 'HDR10, shown in HDR',
       torrent: { speed: 4_800_000, peers: 34 },
     };
     expect(buildStatsRows(full)).toEqual([
@@ -195,7 +195,7 @@ describe('stats rows', () => {
       { label: 'Size', value: '3840×2160' },
       { label: 'FPS', value: '23.98' },
       { label: 'Dropped', value: '2' },
-      { label: 'HDR', value: 'pq / bt.2020' },
+      { label: 'HDR', value: 'HDR10, shown in HDR' },
       { label: 'Bitrate', value: '18.4 Mbps' },
       { label: 'Buffer', value: '12.4 s' },
       { label: 'Torrent speed', value: '4.8 MB/s' },

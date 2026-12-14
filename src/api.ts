@@ -153,6 +153,8 @@ export interface Release {
   at: number;
 }
 
+export const hasRtx = () => invoke<boolean>('has_rtx');
+export const openMpvConf = () => invoke<void>('open_mpv_conf');
 export const calendar = () => invoke<Release[]>('calendar');
 export const checkNewEpisodes = () => invoke<void>('check_new_episodes');
 

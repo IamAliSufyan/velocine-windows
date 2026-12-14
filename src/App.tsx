@@ -239,7 +239,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       const key = `file:${++playSeq.current}:${e.payload}`;
       setTimeout(() => setPlaying({ key, name: e.payload, startPlay: api.playFile }));
     });
-    const dropped = listen<string>('drop-message', (e) => toast(e.payload));
+    const dropped = listen<string>('message', (e) => toast(e.payload));
     const dragging = getCurrentWebview().onDragDropEvent(({ payload }) => setDropping(payload.type === 'enter' || payload.type === 'over'));
     return () => void Promise.all([focus, file, dropped, dragging]).then((stops) => stops.forEach((s) => s()));
   }, []);
@@ -867,6 +867,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
             autoUpdate={autoUpdate}
+            hdr={prefs.hdr !== 'no'}
+            onHdr={(on) => updatePref('hdr', on ? 'yes' : 'no')}
+            rtx={prefs.rtx === 'yes'}
+            onRtx={(on) => updatePref('rtx', on ? 'yes' : 'no')}
             showCalendar={showCalendar}
             onShowCalendar={(on) => updatePref('calendar', on ? 'yes' : 'no')}
             episodeNotices={prefs.episodeNotices !== 'no'}

@@ -2,7 +2,7 @@
 // Usage: node drive.mjs <app.exe> <folder for the pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdirSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const [exe, folder] = process.argv.slice(2);
@@ -530,6 +530,24 @@ await step('downloaded file from everywhere', async () => {
   await until('the names under Continue Watching', () => page.run(`(() => { const n = document.querySelector('.cw-card .poster-name'), r = n?.getBoundingClientRect(); return !!r && r.height > 0 && n.contains(document.elementFromPoint(r.x + 5, r.y + 5)); })()`));
   picture('34c-continue-watching');
   expect('Continue Watching shows names', true);
+});
+await step('own mpv.conf and HDR', async () => {
+  const conf = join(process.env.LOCALAPPDATA, 'io.github.iamalisufyan.velocine.windows', 'mpv.conf');
+  // Marks the test video as HDR; the test machine's screen is a normal one.
+  writeFileSync(conf, 'vf=format=gamma=pq:primaries=bt.2020\n');
+  try {
+    spawn(exe, [video], { stdio: 'inherit' });
+    await until('the video', async () => (await page.seconds()) >= 2);
+    await page.key('d', 68, CTRL + SHIFT);
+    await until('the HDR line', () => page.run(`document.querySelector('.stats-card')?.innerText.includes('HDR10, converted for this screen')`));
+    picture('34d-hdr', '-Video');
+    expect('mpv.conf is used and HDR is converted for a normal screen', true);
+    await page.key('d', 68, CTRL + SHIFT);
+  } finally {
+    rmSync(conf);
+  }
+  await page.key(...ESC);
+  await until('the end of the player', async () => !(await has('.player')));
 });
 await step('calendar', async () => {
   await page.key('5', 53, CTRL);

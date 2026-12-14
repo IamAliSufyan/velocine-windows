@@ -76,8 +76,8 @@ export function Calendar(props: {
     <div class="calendar-page">
       {monthsAway === 0 && (!releases || soon.length > 0) && (
         <ScrollRow title="This week" count={releases ? soon.length : undefined}>
-            {!releases && [0, 1, 2].map((n) => <div key={n} class="cal-card skeleton" />)}
-            {soon.map(({ d, entry }) => (
+          {!releases && [0, 1, 2].map((n) => <div key={n} class="cal-card skeleton" />)}
+          {soon.map(({ d, entry }) => (
             <button type="button" key={`${localDay(d)}:${entry.first.videoId}`} class="cal-card" onClick={() => openEntry(entry)}>
               {entry.first.image && <img src={entry.first.image} alt="" loading="lazy" onError={(e) => e.currentTarget.remove()} />}
               <span class={`cal-when ${localDay(d) === today ? 'today' : ''}`}>{dayName(d)}</span>
@@ -86,7 +86,7 @@ export function Calendar(props: {
                 <span>{[entry.label, entry.name].filter(Boolean).join(' · ')}</span>
               </span>
             </button>
-            ))}
+          ))}
         </ScrollRow>
       )}
 

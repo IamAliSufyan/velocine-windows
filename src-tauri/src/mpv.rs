@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -65,6 +65,7 @@ struct ClientMessageEvent {
 /// The few libmpv functions the app needs, looked up by name so building needs no import library.
 struct Api {
     create: unsafe extern "C" fn() -> Handle,
+    load_config_file: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
     initialize: unsafe extern "C" fn(Handle) -> c_int,
     terminate_destroy: unsafe extern "C" fn(Handle),
     set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
@@ -89,6 +90,7 @@ impl Api {
             }
             Ok(Api {
                 create: symbol!(b"mpv_create\0"),
+                load_config_file: symbol!(b"mpv_load_config_file\0"),
                 initialize: symbol!(b"mpv_initialize\0"),
                 terminate_destroy: symbol!(b"mpv_terminate_destroy\0"),
                 set_option_string: symbol!(b"mpv_set_option_string\0"),
@@ -208,11 +210,15 @@ pub struct PlayerOptions {
     pub volume: f64,
     pub speed: f64,
     pub media_title: Option<String>,
+    /// HDR on a screen that is in HDR mode. Other screens get normal colours either way.
+    pub hdr: bool,
+    /// The user's own mpv.conf, if there is one.
+    pub conf: Option<PathBuf>,
 }
 
 impl Default for PlayerOptions {
     fn default() -> Self {
-        Self { volume: 100.0, speed: 1.0, media_title: None }
+        Self { volume: 100.0, speed: 1.0, media_title: None, hdr: true, conf: None }
     }
 }
 
@@ -231,7 +237,8 @@ pub struct RawStats {
     pub video_bitrate: Option<String>,
     pub cache_seconds: Option<String>,
     pub gamma: Option<String>,
-    pub primaries: Option<String>,
+    /// The gamma of what goes to the screen.
+    pub screen_gamma: Option<String>,
 }
 
 /// What the page is told, and only when it changes.
@@ -284,7 +291,7 @@ impl Core {
             .map_err(|e| format!("{name}: {e}"))
     }
 
-    fn command(&self, args: &[&str]) -> Result<(), String> {
+    pub fn command(&self, args: &[&str]) -> Result<(), String> {
         let owned = args.iter().map(|a| text(a)).collect::<Result<Vec<_>, _>>()?;
         let mut pointers: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
         pointers.push(std::ptr::null());
@@ -292,7 +299,7 @@ impl Core {
         self.api.check(unsafe { (self.api.command)(self.handle, pointers.as_ptr()) })
     }
 
-    fn get_string(&self, name: &str) -> Option<String> {
+    pub fn get_string(&self, name: &str) -> Option<String> {
         let n = text(name).ok()?;
         // SAFETY: `n` outlives the call; any non-null return is owned by us and freed via `mpv_free`.
         let ptr = unsafe { (self.api.get_property_string)(self.handle, n.as_ptr()) };
@@ -352,6 +359,8 @@ pub struct Player {
     core: Arc<Core>,
     events: Option<JoinHandle<()>>,
     audio_filters: AudioFilters,
+    /// What mpv didn't like in the user's mpv.conf.
+    pub conf_problem: Option<String>,
 }
 
 impl Player {
@@ -369,10 +378,24 @@ impl Player {
     ) -> Result<Self, String> {
         let core = Arc::new(Core::create(dll)?);
         // From here on the player cleans up after itself when something fails.
-        let mut player = Player { core: Arc::clone(&core), events: None, audio_filters: AudioFilters::default() };
+        let mut player = Player { core: Arc::clone(&core), events: None, audio_filters: AudioFilters::default(), conf_problem: None };
         let wid = window.to_string();
         let vol = clamp_volume(options.volume).to_string();
         let speed = format_decimal(clamp_speed(options.speed), 2);
+        // What the user's mpv.conf may change comes before it, what the app needs comes after it.
+        for (name, value) in [
+            ("vo", "gpu-next"),
+            ("hwdec", "auto-safe"),
+            ("target-colorspace-hint", if options.hdr { "auto" } else { "no" }),
+        ] {
+            core.option(name, value)?;
+        }
+        if let Some(conf) = &options.conf {
+            let file = text(&conf.to_string_lossy())?;
+            // SAFETY: the handle is live and `file` outlives the call.
+            let loaded = core.api.check(unsafe { (core.api.load_config_file)(core.handle, file.as_ptr()) });
+            player.conf_problem = loaded.err();
+        }
         for (name, value) in [
             ("wid", wid.as_str()),
             ("config", "no"),
@@ -385,8 +408,6 @@ impl Player {
             ("load-scripts", "no"),
             ("ytdl", "no"),
             ("idle", "yes"),
-            ("vo", "gpu-next"),
-            ("hwdec", "auto-safe"),
             // Without a working sound device the video plays on silently and the sound track stays chosen.
             ("audio-fallback-to-null", "yes"),
             ("volume-max", "100"),
@@ -501,7 +522,7 @@ impl Player {
             video_bitrate: get("video-bitrate"),
             cache_seconds: get("demuxer-cache-duration"),
             gamma: get("video-params/gamma"),
-            primaries: get("video-params/primaries"),
+            screen_gamma: get("video-target-params/gamma"),
         }
     }
 }

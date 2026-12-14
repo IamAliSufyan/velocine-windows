@@ -4,6 +4,7 @@ mod commands;
 mod http;
 mod local;
 mod mpv;
+mod picture;
 mod player_tools;
 mod secret;
 mod skip;
@@ -107,6 +108,8 @@ pub fn run() {
             commands::use_addon_subtitle,
             commands::up_next,
             skip::skip_times,
+            picture::has_rtx,
+            picture::open_mpv_conf,
             calendar::calendar,
             calendar::check_new_episodes,
             commands::hover_picture,

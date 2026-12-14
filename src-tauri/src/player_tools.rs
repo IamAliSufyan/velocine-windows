@@ -104,7 +104,7 @@ pub fn build_stats(raw: &RawStats, torrent: Option<TorrentStats>) -> PlayerStats
         .and_then(parse_f64)
         .filter(|&v| v >= 0.0)
         .map(|v| (v * 10.0).round() / 10.0);
-    let hdr = format_hdr(raw.gamma.as_deref(), raw.primaries.as_deref());
+    let hdr = format_hdr(raw.gamma.as_deref(), raw.screen_gamma.as_deref());
 
     PlayerStats {
         video_codec: raw.video_codec.clone(),
@@ -122,16 +122,19 @@ pub fn build_stats(raw: &RawStats, torrent: Option<TorrentStats>) -> PlayerStats
     }
 }
 
-pub fn format_hdr(gamma: Option<&str>, primaries: Option<&str>) -> Option<String> {
-    fn clean(s: Option<&str>) -> Option<&str> {
-        s.map(str::trim).filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("auto"))
-    }
-    match (clean(gamma), clean(primaries)) {
-        (Some(g), Some(p)) => Some(format!("{g} / {p}")),
-        (Some(g), None) => Some(g.to_string()),
-        (None, Some(p)) => Some(p.to_string()),
-        (None, None) => None,
-    }
+/// Nothing for a normal video. `screen` is the gamma of what goes to the screen.
+pub fn format_hdr(video: Option<&str>, screen: Option<&str>) -> Option<String> {
+    let name = |gamma: Option<&str>| match gamma? {
+        "pq" => Some("HDR10"),
+        "hlg" => Some("HLG"),
+        _ => None,
+    };
+    let video = name(video)?;
+    Some(match screen {
+        None => video.to_string(),
+        Some(_) if name(screen).is_some() => format!("{video}, shown in HDR"),
+        Some(_) => format!("{video}, converted for this screen"),
+    })
 }
 
 pub fn parse_torrent_stats(val: &Value) -> Option<TorrentStats> {
@@ -412,7 +415,7 @@ mod tests {
             video_bitrate: Some("18500000.4".into()),
             cache_seconds: Some("14.26".into()),
             gamma: Some("pq".into()),
-            primaries: Some("bt.2020".into()),
+            screen_gamma: Some("pq".into()),
         };
         let torrent = parse_torrent_stats(&json!({ "downloadSpeed": 5_242_880.6, "peers": 27 }));
         let stats = build_stats(&raw, torrent);
@@ -425,11 +428,12 @@ mod tests {
         assert_eq!(stats.audio_channels.as_deref(), Some("5.1"));
         assert_eq!(stats.video_bitrate, Some(18_500_000));
         assert_eq!(stats.cache_seconds, Some(14.3));
-        assert_eq!(stats.hdr.as_deref(), Some("pq / bt.2020"));
+        assert_eq!(stats.hdr.as_deref(), Some("HDR10, shown in HDR"));
         assert_eq!(stats.torrent, Some(TorrentStats { speed: 5_242_881, peers: 27 }));
 
-        assert_eq!(format_hdr(Some("auto"), Some("bt.709")), Some("bt.709".into()));
-        assert_eq!(format_hdr(Some("auto"), None), None);
+        assert_eq!(format_hdr(Some("pq"), Some("bt.1886")).as_deref(), Some("HDR10, converted for this screen"));
+        assert_eq!(format_hdr(Some("hlg"), None).as_deref(), Some("HLG"));
+        assert_eq!(format_hdr(Some("bt.1886"), Some("pq")), None);
         assert!(parse_torrent_stats(&json!({})).is_none());
         assert_eq!(
             torrent_stats_url("http://127.0.0.1:11470/", "abc123", 2),

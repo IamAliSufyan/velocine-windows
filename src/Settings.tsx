@@ -50,6 +50,10 @@ export function Settings(props: {
   downloadFolder: string;
   version: string;
   autoUpdate: boolean;
+  hdr: boolean;
+  onHdr: (on: boolean) => void;
+  rtx: boolean;
+  onRtx: (on: boolean) => void;
   showCalendar: boolean;
   onShowCalendar: (on: boolean) => void;
   episodeNotices: boolean;
@@ -72,6 +76,8 @@ export function Settings(props: {
   onSignIn: () => void;
   onSignedOut: () => void;
 }) {
+  const [hasRtx, setHasRtx] = useState(false);
+  useEffect(() => void api.hasRtx().then(setHasRtx, () => {}), []);
   const [email, setEmail] = useState('');
   const [size, setSize] = useState<number | null>(null);
   const [address, setAddress] = useState(props.server ?? LOCAL_SERVER);
@@ -275,6 +281,23 @@ export function Settings(props: {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Picture</h2>
+        <div class="card">
+          <SwitchRow name="Show HDR on an HDR screen" note="Off always converts HDR to normal colours. Other screens get that by themselves." on={props.hdr} onChange={props.onHdr} />
+          {hasRtx && (
+            <SwitchRow name="RTX Video Super Resolution" note="Your NVIDIA card sharpens videos below 4K. It also has to be on in the NVIDIA app, and uses more power." on={props.rtx} onChange={props.onRtx} />
+          )}
+          <div class="row">
+            <div>
+              <strong>Your own mpv.conf</strong>
+              <p class="note">For anyone who knows mpv. Used from the next video on.</p>
+            </div>
+            <button type="button" class="button" onClick={() => void api.openMpvConf().catch(fail)}>Open</button>
           </div>
         </div>
       </section>

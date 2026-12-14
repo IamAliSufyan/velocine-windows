@@ -22,7 +22,7 @@ use crate::stremio::next;
 use crate::stremio::streams::{self, StreamItem};
 use crate::stremio::{progress, server};
 use crate::video_window::VideoWindow;
-use crate::{http, secret};
+use crate::{http, picture, secret};
 
 /// The addon Stremio itself gives to people without an account.
 const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
@@ -163,6 +163,11 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl State {
+    /// The engine of the video that plays now.
+    pub(crate) fn core(&self) -> Option<Arc<mpv::Core>> {
+        lock(&self.playing).as_ref().map(|p| p.player.core())
+    }
+
     pub fn new(store: Store, key: Option<String>, file: Option<PathBuf>) -> Self {
         State {
             store,
@@ -333,7 +338,7 @@ pub fn open_path(app: &AppHandle, path: PathBuf) {
             Some(Ok(())) => format!("Subtitles: {name}"),
             Some(Err(_)) => format!("{name} could not be read."),
         };
-        let _ = app.emit("drop-message", message);
+        let _ = app.emit("message", message);
     });
 }
 
@@ -645,6 +650,8 @@ pub(crate) fn start_player(
         volume: player_tools::parse_pref_volume(s.store.get_pref("volume").as_deref()),
         speed: player_tools::parse_pref_speed(s.store.get_pref("speed").as_deref()),
         media_title,
+        hdr: s.store.get_pref("hdr").as_deref() != Some("no"),
+        conf: picture::mpv_conf(app).ok().filter(|f| f.is_file()),
     };
     let player = Player::new(&dll, window.id(), &options, move |e| {
         let _event_guard = lock(&gate);
@@ -671,6 +678,9 @@ pub(crate) fn start_player(
                 });
             }
         }
+        if matches!(e, PlayerEvent::Loaded) {
+            picture::upscale(&events);
+        }
         if live.load(Ordering::Acquire) {
             let _ = events.emit("player", e);
         }
@@ -678,6 +688,9 @@ pub(crate) fn start_player(
     .and_then(|p| p.open(source, start_s, headers).map(|()| p));
     match player {
         Ok(player) => {
+            if let Some(problem) = &player.conf_problem {
+                let _ = app.emit("message", format!("Your mpv.conf has a mistake ({problem})."));
+            }
             *playing = Some(Playing {
                 generation,
                 active,
