@@ -730,13 +730,95 @@ kbd {
 .dl-remove-dialog { width: min(500px, 100%); }
 .dl-remove-dialog h2 { overflow-wrap: anywhere; }
 .dl-remove-actions { flex-wrap: wrap; }
+.dl-top-btn {
+  position: relative; flex: none; color: var(--text-2);
+  transition: transform 140ms var(--ease-out);
+}
+.dl-top-btn.open { background: var(--surface-hover); color: var(--text); }
+.dl-ring { display: block; }
+.dl-ring-track { fill: none; stroke: var(--line-strong); stroke-width: 2; }
+.dl-ring-fill { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.dl-ring-fill.unknown { opacity: 0.65; }
+.dl-tone-paused .dl-ring-fill { opacity: 0.55; }
+.dl-tone-failed .dl-ring-fill { stroke: var(--bad); }
+.dl-ring-icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; color: var(--text); }
+.dl-pop {
+  position: fixed; z-index: 30; display: grid; gap: 8px;
+  width: min(340px, calc(100vw - 16px)); max-height: calc(100vh - 72px);
+  overflow: auto; padding: 10px;
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: color-mix(in srgb, var(--bg), #fff 6%);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 0.5);
+}
+.dl-pop:focus { outline: none; }
+.dl-pop.animate { animation: pop-in 150ms var(--ease-out); }
+.dl-pop-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 2px 4px 4px; border-bottom: 1px solid var(--line);
+}
+.dl-pop-head strong { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
+.dl-pop-count { font-size: 12px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.dl-pop-list { display: grid; gap: 6px; min-width: 0; }
+.dl-pop-row {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 6px 8px; border-radius: 8px; background: var(--surface);
+}
+.dl-pop-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dl-pop-name {
+  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text);
+}
+.dl-pop-status {
+  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.dl-pop-status.is-failed { color: var(--bad); }
+.dl-pop-action { flex: none; transition: transform 140ms var(--ease-out); }
+.dl-pop-foot { display: flex; justify-content: flex-end; padding-top: 4px; border-top: 1px solid var(--line); }
+.dl-pop-open { width: 100%; }
+.dl-rail-badge {
+  margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
+  background: var(--accent); color: var(--text);
+  font-size: 11px; line-height: 18px; font-weight: 700; text-align: center;
+  font-variant-numeric: tabular-nums; flex: none;
+}
+.narrow .rail button .dl-rail-badge {
+  position: absolute; top: 4px; right: 4px; margin-left: 0;
+  min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px;
+}
+.dl-close-veil { z-index: 60; }
+.dl-close-dialog { width: min(490px, 100%); }
+.dl-close-check {
+  display: inline-flex; align-items: center; gap: 9px; justify-self: start;
+  padding: 2px 0; font-size: 13px; line-height: 18px; color: var(--text-2);
+}
+.dl-close-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.dl-close-actions { flex-wrap: wrap; }
+.dl-setting-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-setting-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.dl-setting-stack > div:first-child { flex: none; }
+.dl-close-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.dl-close-choice { transition: transform 140ms var(--ease-out); }
+.dl-switch-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  padding: 6px; border-radius: 999px;
+  transition: transform 140ms var(--ease-out);
+}
+.dl-switch-btn:active:not(:disabled) { transform: scale(0.97); }
+.dl-switch-btn .switch-track.no-anim,
+.dl-switch-btn .switch-track.no-anim .switch-knob { transition: none; }
 @media (hover: hover) {
   .dl-row:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+  .dl-top-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+  .dl-pop-row:hover { background: var(--surface-hover); }
+  .dl-close-check:hover { color: var(--text); }
+  .dl-switch-btn:hover:not(:disabled) { background: var(--surface-hover); }
 }
 @media (max-width: 700px) {
   .dl-children { padding-left: 14px; margin-left: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dl-group-row { transition: none; }
-  .dl-group-row:active { transform: none; }
+  .dl-group-row, .dl-top-btn, .dl-pop-action, .dl-close-choice, .dl-switch-btn { transition: none; }
+  .dl-pop.animate { animation: none; }
+  .dl-group-row:active, .dl-switch-btn:active { transform: none; }
 }

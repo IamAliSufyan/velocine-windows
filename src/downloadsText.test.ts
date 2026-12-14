@@ -3,20 +3,30 @@ import type { DownloadItem, DownloadProgress, Title } from './api';
 import {
   applyDownloadProgress,
   bulkButtonAction,
+  CLOSE_BUTTON_OPTIONS,
+  formatBadgeCount,
   formatBytes,
   formatDownloadMediaTitle,
   formatEpisodeSubtitle,
   formatHeaderSummary,
+  formatPopoverItemName,
+  formatPopoverItemStatus,
   formatProgressLine,
   formatSeriesGroupMeta,
   formatSeriesGroupSummary,
   formatSpeed,
   formatTimeLeft,
+  formatTopbarDownloadLabel,
   groupDownloads,
   hasFinishedDownloads,
+  isUnfinishedDownload,
+  normalizeCloseButtonPref,
+  overallDownloadProgress,
   plainDownloadError,
+  popoverDownloadItems,
   progressRatio,
   seriesGroupProgressRatio,
+  unfinishedDownloadCount,
 } from './downloadsText';
 
 const GB = 1024 ** 3;
@@ -362,5 +372,116 @@ describe('applyDownloadProgress', () => {
     ]);
     expect(res.changed).toBe(false);
     expect(res.items).toBe(items);
+  });
+});
+
+describe('topbar, badge, popover and close preference helpers', () => {
+  it('counts unfinished downloads and formats badge counts', () => {
+    const items = [
+      makeItem({ id: 'a', state: 'done' }),
+      makeItem({ id: 'b', state: 'running' }),
+      makeItem({ id: 'c', state: 'queued' }),
+      makeItem({ id: 'd', state: 'paused' }),
+      makeItem({ id: 'e', state: 'failed' }),
+    ];
+    expect(isUnfinishedDownload(items[0])).toBe(false);
+    expect(isUnfinishedDownload(items[1])).toBe(true);
+    expect(unfinishedDownloadCount(items)).toBe(4);
+    expect(unfinishedDownloadCount([items[0]])).toBe(0);
+
+    expect(formatBadgeCount(0)).toBe('');
+    expect(formatBadgeCount(-2)).toBe('');
+    expect(formatBadgeCount(4)).toBe('4');
+    expect(formatBadgeCount(99)).toBe('99');
+    expect(formatBadgeCount(120)).toBe('99+');
+  });
+
+  it('computes overall progress across unfinished downloads and handles unknown sizes', () => {
+    const items = [
+      makeItem({ id: 'done', state: 'done', size: 2 * GB, done: 2 * GB }),
+      makeItem({ id: 'run', state: 'running', size: 2 * GB, done: 1 * GB, speed: 8 * MB }),
+      makeItem({ id: 'q', state: 'queued', size: 2 * GB, done: 0 }),
+      makeItem({ id: 'unk', state: 'paused', size: null, done: 500 * MB }),
+    ];
+    const overall = overallDownloadProgress(items);
+    expect(overall.hasUnfinished).toBe(true);
+    expect(overall.unfinishedCount).toBe(3);
+    expect(overall.runningCount).toBe(1);
+    expect(overall.queuedCount).toBe(1);
+    expect(overall.pausedCount).toBe(1);
+    expect(overall.failedCount).toBe(0);
+    expect(overall.speed).toBe(8 * MB);
+    expect(overall.tone).toBe('running');
+    expect(overall.ratio).toBeCloseTo(0.25, 3);
+    expect(formatTopbarDownloadLabel(overall)).toBe('3 downloads in progress, 25%');
+
+    const onlyUnknown = overallDownloadProgress([
+      makeItem({ id: 'u', state: 'paused', size: null, done: 300 * MB }),
+    ]);
+    expect(onlyUnknown.ratio).toBeNull();
+    expect(onlyUnknown.tone).toBe('paused');
+    expect(formatTopbarDownloadLabel(onlyUnknown)).toBe('1 download paused');
+
+    const onlyFailed = overallDownloadProgress([
+      makeItem({ id: 'f', state: 'failed', size: 1 * GB, done: 0 }),
+    ]);
+    expect(onlyFailed.tone).toBe('failed');
+    expect(formatTopbarDownloadLabel(onlyFailed)).toBe('1 download failed, 0%');
+
+    const allDone = overallDownloadProgress([makeItem({ id: 'd', state: 'done' })]);
+    expect(allDone.hasUnfinished).toBe(false);
+    expect(allDone.unfinishedCount).toBe(0);
+    expect(formatTopbarDownloadLabel(allDone)).toBe('Downloads');
+  });
+
+  it('prioritizes popover rows by state and caps them at 5', () => {
+    const items = [
+      makeItem({ id: 'done-1', state: 'done' }),
+      makeItem({ id: 'fail-1', state: 'failed' }),
+      makeItem({ id: 'pause-1', state: 'paused' }),
+      makeItem({ id: 'queue-1', state: 'queued' }),
+      makeItem({ id: 'run-1', state: 'running' }),
+      makeItem({ id: 'queue-2', state: 'queued' }),
+      makeItem({ id: 'fail-2', state: 'failed' }),
+    ];
+    const picked = popoverDownloadItems(items, 5);
+    expect(picked.map((i) => i.id)).toEqual(['run-1', 'queue-1', 'queue-2', 'pause-1', 'fail-1']);
+    expect(popoverDownloadItems(items, 0)).toEqual([]);
+  });
+
+  it('formats popover item names and statuses cleanly', () => {
+    const ep = makeItem({
+      title: seriesTitle,
+      season: 1,
+      episode: 4,
+      episodeName: 'North Pier',
+      state: 'running',
+      size: 2 * GB,
+      done: 1 * GB,
+      speed: 8.4 * MB,
+    });
+    expect(formatPopoverItemName(ep)).toBe('Test Series 1 · S1 E4 North Pier');
+    expect(formatPopoverItemStatus(ep)).toBe('50% · 8.4 MB/s');
+
+    expect(
+      formatPopoverItemStatus(makeItem({ state: 'running', size: null, done: 640 * MB, speed: 5 * MB })),
+    ).toBe('640 MB · 5.0 MB/s');
+    expect(formatPopoverItemStatus(makeItem({ state: 'queued' }))).toBe('Queued');
+    expect(formatPopoverItemStatus(makeItem({ state: 'paused', size: 2 * GB, done: 1 * GB }))).toBe('Paused · 50%');
+    expect(formatPopoverItemStatus(makeItem({ state: 'paused', size: null, done: 640 * MB }))).toBe('Paused · 640 MB');
+    expect(formatPopoverItemStatus(makeItem({ state: 'failed' }))).toBe('Failed');
+  });
+
+  it('normalizes closeButton preference and keeps plain-English labels without em dashes', () => {
+    expect(normalizeCloseButtonPref(undefined)).toBe('ask');
+    expect(normalizeCloseButtonPref('')).toBe('ask');
+    expect(normalizeCloseButtonPref('unknown')).toBe('ask');
+    expect(normalizeCloseButtonPref('tray')).toBe('tray');
+    expect(normalizeCloseButtonPref('quit')).toBe('quit');
+    expect(CLOSE_BUTTON_OPTIONS.map((o) => o.value)).toEqual(['ask', 'tray', 'quit']);
+    for (const opt of CLOSE_BUTTON_OPTIONS) {
+      expect(opt.label).not.toContain('—');
+      expect(opt.note).not.toContain('—');
+    }
   });
 });

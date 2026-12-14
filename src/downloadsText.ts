@@ -1,6 +1,6 @@
 /** Pure helpers for the Downloads page: formatting, grouping, totals, bulk action, and progress merge. */
 
-import type { DownloadItem, DownloadProgress, DownloadsSummary, Title } from './api';
+import type { CloseButtonPref, DownloadItem, DownloadProgress, DownloadsSummary, Title } from './api';
 
 const KB = 1024;
 const MB = KB * 1024;
@@ -405,4 +405,190 @@ export function applyDownloadProgress(
     stateChanged,
     unknownId,
   };
+}
+
+export interface OverallDownloadProgress {
+  unfinishedCount: number;
+  runningCount: number;
+  queuedCount: number;
+  pausedCount: number;
+  failedCount: number;
+  ratio: number | null;
+  speed: number;
+  hasUnfinished: boolean;
+  tone: 'running' | 'paused' | 'failed';
+}
+
+export interface CloseButtonOption {
+  value: CloseButtonPref;
+  label: string;
+  note: string;
+}
+
+export const CLOSE_BUTTON_OPTIONS: readonly CloseButtonOption[] = [
+  {
+    value: 'ask',
+    label: 'Quit, ask if downloading',
+    note: 'Ask what to do when downloads are still running.',
+  },
+  {
+    value: 'tray',
+    label: 'Keep running in the tray',
+    note: 'Hide Velocine to the system tray while downloads finish.',
+  },
+  {
+    value: 'quit',
+    label: 'Always quit',
+    note: 'Close Velocine right away. Downloads continue on the next start.',
+  },
+];
+
+/** Normalizes the saved closeButton preference, defaulting to 'ask'. */
+export function normalizeCloseButtonPref(value: string | undefined | null): CloseButtonPref {
+  const clean = (value ?? '').trim();
+  if (clean === 'tray' || clean === 'quit') return clean;
+  return 'ask';
+}
+
+/** True for queued, running, paused, or failed downloads. */
+export function isUnfinishedDownload(item: Pick<DownloadItem, 'state'>): boolean {
+  return item.state !== 'done';
+}
+
+/** Counts unfinished downloads (queued, running, paused, or failed). */
+export function unfinishedDownloadCount(items: readonly DownloadItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (item.state !== 'done') count++;
+  }
+  return count;
+}
+
+/** Formats the compact rail badge count, capping at 99+. */
+export function formatBadgeCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '';
+  if (count > 99) return '99+';
+  return String(Math.floor(count));
+}
+
+/** Computes aggregate progress across all unfinished downloads for the top bar ring. */
+export function overallDownloadProgress(items: readonly DownloadItem[]): OverallDownloadProgress {
+  let unfinishedCount = 0;
+  let runningCount = 0;
+  let queuedCount = 0;
+  let pausedCount = 0;
+  let failedCount = 0;
+  let knownTotalBytes = 0;
+  let knownDoneBytes = 0;
+  let speed = 0;
+
+  for (const item of items) {
+    if (item.state === 'done') continue;
+    unfinishedCount++;
+    if (item.state === 'running') {
+      runningCount++;
+      if (Number.isFinite(item.speed) && item.speed > 0) speed += item.speed;
+    } else if (item.state === 'queued') {
+      queuedCount++;
+    } else if (item.state === 'paused') {
+      pausedCount++;
+    } else if (item.state === 'failed') {
+      failedCount++;
+    }
+
+    if (item.size !== null && item.size > 0) {
+      knownTotalBytes += item.size;
+      knownDoneBytes += Math.max(0, Math.min(item.done, item.size));
+    }
+  }
+
+  const ratio = knownTotalBytes > 0 ? Math.max(0, Math.min(1, knownDoneBytes / knownTotalBytes)) : null;
+  const tone: 'running' | 'paused' | 'failed' =
+    runningCount > 0 ? 'running' : failedCount > 0 && queuedCount === 0 && pausedCount === 0 ? 'failed' : 'paused';
+
+  return {
+    unfinishedCount,
+    runningCount,
+    queuedCount,
+    pausedCount,
+    failedCount,
+    ratio,
+    speed,
+    hasUnfinished: unfinishedCount > 0,
+    tone,
+  };
+}
+
+/** Plain-English label and tooltip for the top bar download ring button. */
+export function formatTopbarDownloadLabel(summary: OverallDownloadProgress): string {
+  if (!summary.hasUnfinished) return 'Downloads';
+  const countText = summary.unfinishedCount === 1 ? '1 download' : `${summary.unfinishedCount} downloads`;
+  const stateText =
+    summary.runningCount > 0
+      ? 'in progress'
+      : summary.queuedCount > 0
+        ? 'queued'
+        : summary.pausedCount > 0
+          ? 'paused'
+          : 'failed';
+  if (summary.ratio !== null) {
+    return `${countText} ${stateText}, ${Math.round(summary.ratio * 100)}%`;
+  }
+  return `${countText} ${stateText}`;
+}
+
+const POPOVER_STATE_ORDER: Record<DownloadItem['state'], number> = {
+  running: 0,
+  queued: 1,
+  paused: 2,
+  failed: 3,
+  done: 4,
+};
+
+/** Picks up to `limit` unfinished downloads for the top bar popover, active ones first. */
+export function popoverDownloadItems(items: readonly DownloadItem[], limit = 5): DownloadItem[] {
+  if (limit <= 0) return [];
+  return items
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => item.state !== 'done')
+    .sort((a, b) => {
+      const diff = POPOVER_STATE_ORDER[a.item.state] - POPOVER_STATE_ORDER[b.item.state];
+      return diff !== 0 ? diff : a.idx - b.idx;
+    })
+    .slice(0, limit)
+    .map(({ item }) => item);
+}
+
+/** Formats a download's display name inside the top bar popover. */
+export function formatPopoverItemName(
+  item: Pick<DownloadItem, 'title' | 'season' | 'episode' | 'episodeName'>,
+): string {
+  return formatDownloadMediaTitle(item);
+}
+
+/** Formats a short tabular status line for a row inside the top bar popover. */
+export function formatPopoverItemStatus(
+  item: Pick<DownloadItem, 'state' | 'done' | 'size' | 'speed' | 'secondsLeft'>,
+): string {
+  const ratio = progressRatio(item);
+  const pct = ratio !== null ? `${Math.round(ratio * 100)}%` : null;
+
+  switch (item.state) {
+    case 'running': {
+      const parts: string[] = [pct ?? formatBytes(item.done)];
+      const speed = formatSpeed(item.speed);
+      if (speed) parts.push(speed);
+      return parts.join(' · ');
+    }
+    case 'queued':
+      return 'Queued';
+    case 'paused':
+      if (pct !== null) return `Paused · ${pct}`;
+      if (item.done > 0) return `Paused · ${formatBytes(item.done)}`;
+      return 'Paused';
+    case 'failed':
+      return 'Failed';
+    case 'done':
+      return 'Done';
+  }
 }

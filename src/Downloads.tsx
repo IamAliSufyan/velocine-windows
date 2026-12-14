@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ChevronRight,
+  Download,
   Film,
   FolderOpen,
   Pause,
@@ -8,18 +9,24 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type * as api from './api';
 import {
   bulkButtonAction,
   formatEpisodeSubtitle,
   formatHeaderSummary,
+  formatPopoverItemName,
+  formatPopoverItemStatus,
   formatProgressLine,
   formatSeriesGroupMeta,
   formatSeriesGroupSummary,
+  formatTopbarDownloadLabel,
   groupDownloads,
   hasFinishedDownloads,
+  overallDownloadProgress,
   plainDownloadError,
+  popoverDownloadItems,
   progressRatio,
   type SeriesDownloadGroup,
   seriesGroupProgressRatio,
@@ -832,5 +839,303 @@ function RemoveDownloadDialog(props: {
         </div>
       </div>
     </div>
+  );
+}
+
+const POPOVER_EDGE = 8;
+const RING_RADIUS = 10;
+const RING_CIRC = 2 * Math.PI * RING_RADIUS;
+
+/** Top bar download ring button and popover, shown only while downloads are unfinished. */
+export function TopbarDownloadButton(props: {
+  store: DownloadsStore;
+  onOpenDownloads: () => void;
+}) {
+  const { store, onOpenDownloads } = props;
+  const overall = useMemo(() => overallDownloadProgress(store.items), [store.items]);
+  const popItems = useMemo(() => popoverDownloadItems(store.items, 5), [store.items]);
+
+  const [open, setOpen] = useState(false);
+  const [animate, setAnimate] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; origin: string }>({
+    left: -9999,
+    top: -9999,
+    origin: 'top right',
+  });
+
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!overall.hasUnfinished && open) {
+      setOpen(false);
+    }
+  }, [overall.hasUnfinished, open]);
+
+  useLayoutEffect(() => {
+    if (!open || !btnRef.current || !popRef.current) return;
+    const box = btnRef.current.getBoundingClientRect();
+    const rect = popRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = box.right - rect.width;
+    let originX = 'right';
+    if (left < POPOVER_EDGE) {
+      left = POPOVER_EDGE;
+      originX = 'left';
+    } else if (left + rect.width > vw - POPOVER_EDGE) {
+      left = Math.max(POPOVER_EDGE, vw - rect.width - POPOVER_EDGE);
+    }
+
+    let top = box.bottom + 6;
+    let originY = 'top';
+    if (top + rect.height > vh - POPOVER_EDGE) {
+      top = Math.max(POPOVER_EDGE, vh - rect.height - POPOVER_EDGE);
+    }
+
+    setPos({ left, top, origin: `${originY} ${originX}` });
+  }, [open, popItems.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    popRef.current?.focus();
+
+    const onPointer = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (popRef.current?.contains(target)) return;
+      if (btnRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        btnRef.current?.focus();
+      }
+    };
+    const onResize = () => setOpen(false);
+
+    window.addEventListener('mousedown', onPointer, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onPointer, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [open]);
+
+  if (!overall.hasUnfinished) return null;
+
+  const label = formatTopbarDownloadLabel(overall);
+  const ringRatio = overall.ratio !== null ? overall.ratio : 0.3;
+  const dashOffset = RING_CIRC * (1 - ringRatio);
+
+  const toggleItem = async (item: api.DownloadItem) => {
+    setBusyId(item.id);
+    try {
+      if (item.state === 'running' || item.state === 'queued') {
+        await store.pause([item.id]);
+      } else {
+        await store.resume([item.id]);
+      }
+    } finally {
+      setBusyId((curr) => (curr === item.id ? null : curr));
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        class={`icon-button dl-top-btn dl-tone-${overall.tone} ${open ? 'open' : ''}`}
+        title={label}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={(e) => {
+          if (open) {
+            setOpen(false);
+          } else {
+            setAnimate(e.detail !== 0);
+            setOpen(true);
+          }
+        }}
+      >
+        <svg class="dl-ring" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="dl-ring-track" cx="12" cy="12" r={RING_RADIUS} />
+          <circle
+            class={`dl-ring-fill ${overall.ratio === null ? 'unknown' : ''}`}
+            cx="12"
+            cy="12"
+            r={RING_RADIUS}
+            stroke-dasharray={RING_CIRC}
+            stroke-dashoffset={dashOffset}
+            transform="rotate(-90 12 12)"
+          />
+        </svg>
+        <Download size={12} class="dl-ring-icon" aria-hidden="true" />
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={popRef}
+            class={`dl-pop ${animate ? 'animate' : ''}`}
+            role="dialog"
+            aria-label="Active downloads"
+            tabIndex={-1}
+            style={{
+              left: `${pos.left}px`,
+              top: `${pos.top}px`,
+              transformOrigin: pos.origin,
+            }}
+          >
+            <div class="dl-pop-head">
+              <strong>Downloads</strong>
+              <span class="dl-pop-count">
+                {overall.unfinishedCount > popItems.length
+                  ? `${popItems.length} of ${overall.unfinishedCount}`
+                  : `${overall.unfinishedCount}`}
+              </span>
+            </div>
+
+            <div class="dl-pop-list" role="list">
+              {popItems.map((item) => {
+                const name = formatPopoverItemName(item);
+                const status = formatPopoverItemStatus(item);
+                const ratio = progressRatio(item);
+                const canPause = item.state === 'running' || item.state === 'queued';
+                const isFailed = item.state === 'failed';
+                const actionLabel = canPause ? `Pause ${name}` : isFailed ? `Try again: ${name}` : `Resume ${name}`;
+
+                return (
+                  <div key={item.id} class="dl-pop-row" role="listitem">
+                    <div class="dl-pop-info">
+                      <span class="dl-pop-name" title={name}>
+                        {name}
+                      </span>
+                      <span class={`dl-pop-status ${isFailed ? 'is-failed' : ''}`}>{status}</span>
+                      <ProgressBar
+                        ratio={ratio}
+                        state={item.state}
+                        label={ratio === null ? `${name}, size unknown` : `${name} progress`}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      class="icon-button small-icon dl-pop-action"
+                      title={canPause ? 'Pause' : isFailed ? 'Try again' : 'Resume'}
+                      aria-label={actionLabel}
+                      disabled={busyId === item.id}
+                      onClick={() => void toggleItem(item)}
+                    >
+                      {canPause ? <Pause size={14} /> : isFailed ? <RotateCcw size={14} /> : <Play size={14} />}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div class="dl-pop-foot">
+              <button
+                type="button"
+                class="button small dl-pop-open"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenDownloads();
+                }}
+              >
+                Open Downloads
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** Dialog shown on api.onAskClose when closing the window while downloads are running. */
+export function CloseDownloadsDialog(props: {
+  open: boolean;
+  onTray: (always: boolean) => Promise<void>;
+  onQuit: (always: boolean) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [always, setAlways] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const trayBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!props.open) return;
+    setAlways(false);
+    setBusy(false);
+    trayBtnRef.current?.focus();
+  }, [props.open]);
+
+  if (!props.open) return null;
+
+  const run = async (fn: (saveAlways: boolean) => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fn(always);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      class="veil confirm-veil dl-close-veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) props.onCancel();
+      }}
+    >
+      <div
+        class="confirm-dialog dl-close-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="dl-close-title"
+        aria-describedby="dl-close-body"
+      >
+        <h2 id="dl-close-title">Downloads are still running</h2>
+        <p id="dl-close-body">
+          Keep Velocine running in the system tray to finish your downloads, or quit now. If you quit, downloads go on at the next start.
+        </p>
+        <label class="dl-close-check">
+          <input
+            type="checkbox"
+            checked={always}
+            disabled={busy}
+            onChange={(e) => setAlways(e.currentTarget.checked)}
+          />
+          <span>Always do this</span>
+        </label>
+        <div class="confirm-actions dl-close-actions">
+          <button type="button" class="button" disabled={busy} onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="button" class="button" disabled={busy} onClick={() => void run(props.onQuit)}>
+            Quit
+          </button>
+          <button
+            ref={trayBtnRef}
+            type="button"
+            class="button primary"
+            disabled={busy}
+            onClick={() => void run(props.onTray)}
+          >
+            Keep downloading in the tray
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

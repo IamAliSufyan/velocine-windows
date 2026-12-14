@@ -16,12 +16,18 @@ import {
   Square,
   X,
 } from 'lucide-preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import type { LibraryActions } from './Card';
 import { Discover } from './Discover';
-import { Downloads, type DownloadsStore } from './Downloads';
-import { applyDownloadProgress, formatDownloadMediaTitle } from './downloadsText';
+import { CloseDownloadsDialog, Downloads, type DownloadsStore, TopbarDownloadButton } from './Downloads';
+import {
+  applyDownloadProgress,
+  formatBadgeCount,
+  formatDownloadMediaTitle,
+  normalizeCloseButtonPref,
+  unfinishedDownloadCount,
+} from './downloadsText';
 import { Home } from './Home';
 import { Library } from './Library';
 import { friendlyError } from './pages';
@@ -74,6 +80,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   });
   const [downloadsLoading, setDownloadsLoading] = useState(true);
   const [downloadsError, setDownloadsError] = useState('');
+  const [askCloseOpen, setAskCloseOpen] = useState(false);
 
   const page = current(history);
   const pageElement = useRef<HTMLElement>(null);
@@ -84,6 +91,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   const libSyncSeq = useRef(0);
   const downloadItemsRef = useRef<api.DownloadItem[]>([]);
   const downloadsSeq = useRef(0);
+  const askCloseOpenRef = useRef(false);
+  askCloseOpenRef.current = askCloseOpen;
 
   const theme = themeById(prefs.theme);
   const narrow = prefs.rail === 'narrow';
@@ -535,23 +544,87 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     return () => void stop.then((s) => s());
   }, [refreshLibrary]);
 
+  // Ask what to do when closing the window while downloads are running.
+  useEffect(() => {
+    const stop = api.onAskClose(() => {
+      setAskCloseOpen(true);
+    });
+    return () => void stop.then((s) => s());
+  }, []);
+
+  // Capture Escape and block player/app shortcuts while the close dialog is open.
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!askCloseOpenRef.current) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setAskCloseOpen(false);
+        return;
+      }
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  const handleCloseToTray = useCallback(async (always: boolean) => {
+    if (always) {
+      setPrefs((prev) => (prev.closeButton === 'tray' ? prev : { ...prev, closeButton: 'tray' }));
+      await api.setPref('closeButton', 'tray').catch(() => {});
+    }
+    setAskCloseOpen(false);
+    try {
+      await api.closeToTray();
+    } catch (err) {
+      toast(friendlyError(err, 'Could not move Velocine to the tray.'));
+    }
+  }, []);
+
+  const handleCloseQuit = useCallback(async (always: boolean) => {
+    if (always) {
+      setPrefs((prev) => (prev.closeButton === 'quit' ? prev : { ...prev, closeButton: 'quit' }));
+      await api.setPref('closeButton', 'quit').catch(() => {});
+    }
+    setAskCloseOpen(false);
+    try {
+      await api.quitApp();
+    } catch (err) {
+      toast(friendlyError(err, 'Could not quit Velocine.'));
+    }
+  }, []);
+
+  const unfinishedDownloads = useMemo(() => unfinishedDownloadCount(downloadItems), [downloadItems]);
+
+  const closeDialog = (
+    <CloseDownloadsDialog
+      open={askCloseOpen}
+      onTray={handleCloseToTray}
+      onQuit={handleCloseQuit}
+      onCancel={() => setAskCloseOpen(false)}
+    />
+  );
+
   // The video is under the page, so nothing of the app may cover it.
   if (playing) {
     return (
-      <Player
-        playKey={playing.key}
-        name={playing.name}
-        startPlay={playing.startPlay}
-        what={playing.what}
-        autoNext={prefs.autoNext !== 'no'}
-        onPlay={(title, videoId, name, source, opts) =>
-          playSource(title, videoId, name, source, false, opts)
-        }
-        onClose={() => {
-          setPlaying(null);
-          refreshLibrary();
-        }}
-      />
+      <>
+        <Player
+          playKey={playing.key}
+          name={playing.name}
+          startPlay={playing.startPlay}
+          what={playing.what}
+          autoNext={prefs.autoNext !== 'no'}
+          onPlay={(title, videoId, name, source, opts) =>
+            playSource(title, videoId, name, source, false, opts)
+          }
+          onClose={() => {
+            setPlaying(null);
+            refreshLibrary();
+          }}
+        />
+        {closeDialog}
+      </>
     );
   }
 
@@ -575,6 +648,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             <kbd>Ctrl K</kbd>
           </button>
         </div>
+        <TopbarDownloadButton store={downloadsStore} onOpenDownloads={() => go({ name: 'downloads' })} />
         <button class="status" title="Streaming server" onClick={() => go({ name: 'settings' })}>
           <i class={`dot ${online ? 'on' : ''}`} />
           <span>{online === null ? 'Checking server' : online ? 'Server online' : 'Server offline'}</span>
@@ -583,18 +657,27 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       </header>
 
       <nav class="rail" aria-label="Pages">
-        {TABS.map((t, idx) => (
-          <button
-            key={t.name}
-            title={narrow ? `${t.label} (Ctrl+${idx + 1})` : undefined}
-            aria-label={t.label}
-            aria-current={page.name === t.name ? 'page' : undefined}
-            onClick={() => go({ name: t.name })}
-          >
-            <t.icon size={18} />
-            <span>{t.label}</span>
-          </button>
-        ))}
+        {TABS.map((t, idx) => {
+          const badge = t.name === 'downloads' && unfinishedDownloads > 0 ? formatBadgeCount(unfinishedDownloads) : '';
+          const ariaLabel = badge ? `${t.label} (${unfinishedDownloads} unfinished)` : t.label;
+          return (
+            <button
+              key={t.name}
+              title={narrow ? `${ariaLabel} (Ctrl+${idx + 1})` : undefined}
+              aria-label={ariaLabel}
+              aria-current={page.name === t.name ? 'page' : undefined}
+              onClick={() => go({ name: t.name })}
+            >
+              <t.icon size={18} />
+              <span>{t.label}</span>
+              {badge && (
+                <b class="dl-rail-badge" aria-hidden="true">
+                  {badge}
+                </b>
+              )}
+            </button>
+          );
+        })}
         <div class="space" data-tauri-drag-region />
         <button
           title={narrow ? 'Settings (Ctrl+,)' : undefined}
@@ -678,11 +761,21 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             signedIn={signedIn}
             theme={theme.id}
             heroOn={prefs.hero !== 'off'}
+            autoNext={prefs.autoNext !== 'no'}
+            closeButton={normalizeCloseButtonPref(prefs.closeButton)}
+            downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
             server={prefs.server}
             online={online}
             onTheme={pickTheme}
             onHero={(on) => updatePref('hero', on ? 'on' : 'off')}
+            onAutoNext={(on) => updatePref('autoNext', on ? 'yes' : 'no')}
+            onCloseButton={(val) => updatePref('closeButton', val)}
+            onDownloadFolder={(folder) => {
+              setDownloadSummary((prev) => ({ ...prev, folder }));
+              setPrefs((prev) => (prev.downloadFolder === folder ? prev : { ...prev, downloadFolder: folder }));
+              refreshDownloads();
+            }}
             onServer={(a) => {
               updatePref('server', a);
               setOnline(null);
@@ -703,6 +796,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           onSearch={openSearch}
         />
       )}
+
+      {closeDialog}
 
       <ToastHost />
     </div>

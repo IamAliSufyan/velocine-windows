@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api';
+import { CLOSE_BUTTON_OPTIONS } from './downloadsText';
 import { fileSize, THEMES } from './shell';
 
 const LOCAL_SERVER = 'http://127.0.0.1:11470/';
@@ -8,11 +9,17 @@ export function Settings(props: {
   signedIn: boolean;
   theme: string;
   heroOn: boolean;
+  autoNext: boolean;
+  closeButton: api.CloseButtonPref;
+  downloadFolder: string;
   version: string;
   server: string | undefined;
   online: boolean | null;
   onTheme: (id: string) => void;
   onHero: (on: boolean) => void;
+  onAutoNext: (on: boolean) => void;
+  onCloseButton: (value: api.CloseButtonPref) => void;
+  onDownloadFolder: (folder: string) => void;
   onServer: (address: string) => void;
   onSignIn: () => void;
   onSignedOut: () => void;
@@ -20,9 +27,12 @@ export function Settings(props: {
   const [email, setEmail] = useState('');
   const [size, setSize] = useState<number | null>(null);
   const [address, setAddress] = useState(props.server ?? LOCAL_SERVER);
+  const [choosingFolder, setChoosingFolder] = useState(false);
+  const [switchNoAnim, setSwitchNoAnim] = useState(false);
   const [error, setError] = useState('');
   const fail = (e: unknown) => setError(String(e));
   const readSize = () => void api.cacheSize().then(setSize, fail);
+  const closeOption = CLOSE_BUTTON_OPTIONS.find((o) => o.value === props.closeButton) ?? CLOSE_BUTTON_OPTIONS[0];
 
   useEffect(() => {
     readSize();
@@ -32,6 +42,19 @@ export function Settings(props: {
   function saveServer(e: Event) {
     e.preventDefault();
     api.setServer(address).then((saved) => { setAddress(saved); props.onServer(saved); }, fail);
+  }
+
+  async function chooseDownloadFolder() {
+    setChoosingFolder(true);
+    setError('');
+    try {
+      const picked = await api.downloadFolderChoose();
+      if (picked) props.onDownloadFolder(picked);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setChoosingFolder(false);
+    }
   }
 
   return (
@@ -81,6 +104,75 @@ export function Settings(props: {
             >
               {props.heroOn ? 'On' : 'Off'}
             </button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Playback</h2>
+        <div class="card">
+          <div class="row">
+            <div>
+              <strong>Play the next episode by itself</strong>
+              <p class="note">Start the next episode automatically when the current one ends.</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              class="dl-switch-btn"
+              aria-checked={props.autoNext}
+              aria-label="Play the next episode by itself"
+              onClick={(e) => {
+                setSwitchNoAnim(e.detail === 0);
+                props.onAutoNext(!props.autoNext);
+              }}
+            >
+              <span class={`switch-track ${props.autoNext ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
+                <span class="switch-knob" />
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Downloads</h2>
+        <div class="card">
+          <div class="row">
+            <div>
+              <strong>Download folder</strong>
+              <p class="note dl-setting-path" title={props.downloadFolder || undefined}>
+                {props.downloadFolder || 'Default folder'}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="button"
+              disabled={choosingFolder}
+              onClick={() => void chooseDownloadFolder()}
+            >
+              Change
+            </button>
+          </div>
+          <div class="row dl-setting-stack">
+            <div>
+              <strong>Close button</strong>
+              <p class="note">{closeOption.note}</p>
+            </div>
+            <div class="dl-close-choices" role="radiogroup" aria-label="Close button">
+              {CLOSE_BUTTON_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={opt.value === props.closeButton}
+                  class={`choice-btn dl-close-choice ${opt.value === props.closeButton ? 'active' : ''}`}
+                  onClick={() => props.onCloseButton(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
