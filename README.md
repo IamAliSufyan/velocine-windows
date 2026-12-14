@@ -4,7 +4,7 @@ An unofficial, open-source Windows app for your Stremio account. It is built wit
 
 Velocine is a third-party app. It is not made by or connected with Stremio.
 
-**There is no release yet.** The app is in development, and this page lists only what works today.
+**[Download the test version](https://github.com/IamAliSufyan/velocine-windows/releases/download/v0.1.0/Velocine-Windows-Installer.exe)** for Windows 10 or 11 (64-bit). The app is still in development.
 
 ## What works
 
