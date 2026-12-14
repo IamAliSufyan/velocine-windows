@@ -11,7 +11,7 @@ use super::{str_field, url_encode};
 const META_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct MetaItem {
     pub id: String,
     #[serde(rename = "type")]
@@ -46,6 +46,8 @@ pub struct MetaDetail {
     pub item: MetaItem,
     pub videos: Vec<Video>,
     pub cast: Vec<String>,
+    /// YouTube id of the first trailer.
+    pub trailer: Option<String>,
 }
 
 impl MetaItem {
@@ -117,6 +119,7 @@ impl MetaDetail {
             item: MetaItem::parse(obj),
             videos,
             cast,
+            trailer: obj.pointer("/trailers/0").and_then(|t| str_field(t, "source")),
         }
     }
 }

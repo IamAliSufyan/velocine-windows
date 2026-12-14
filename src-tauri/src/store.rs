@@ -1,9 +1,11 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::stremio::meta::MetaItem;
 
 const MAX_CACHE_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SCHEMA_VERSION: i64 = 1;
@@ -41,6 +43,10 @@ impl Store {
                 );
                 CREATE TABLE IF NOT EXISTS prefs (
                     key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS titles (
+                    id TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS recent (
@@ -100,6 +106,32 @@ impl Store {
         )
         .map_err(db_err)?;
         Ok(())
+    }
+
+    /// Keeps what addons said about titles, so the library can be filtered by genre, year and rating.
+    pub fn remember_titles(&self, titles: &[MetaItem]) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(db_err)?;
+        let change = conn.transaction().map_err(db_err)?;
+        {
+            let mut put = change
+                .prepare_cached("INSERT INTO titles (id, value) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET value = excluded.value")
+                .map_err(db_err)?;
+            for t in titles.iter().filter(|t| !t.id.is_empty()) {
+                put.execute(params![t.id, serde_json::to_string(t).map_err(db_err)?]).map_err(db_err)?;
+            }
+        }
+        change.commit().map_err(db_err)
+    }
+
+    pub fn known_titles(&self) -> HashMap<String, MetaItem> {
+        let Ok(conn) = self.conn.lock() else { return HashMap::new() };
+        let Ok(mut ask) = conn.prepare_cached("SELECT id, value FROM titles") else { return HashMap::new() };
+        let rows = ask.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+        rows.into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|(id, value)| Some((id, serde_json::from_str(&value).ok()?)))
+            .collect()
     }
 
     pub fn clear_cache(&self) -> Result<u64, String> {
