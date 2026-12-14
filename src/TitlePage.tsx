@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-preact';
 import { createPortal } from 'preact/compat';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Card, CardSkeleton, type LibraryActions } from './Card';
 import type { DownloadsStore } from './Downloads';
@@ -246,7 +246,8 @@ export function TitlePage(props: {
       });
   }, [detail?.type, type, activeVideoId]);
 
-  useEffect(() => {
+  // Before the page is drawn, so the last episode's sources never show under the new one.
+  useLayoutEffect(() => {
     loadActiveStreams();
   }, [loadActiveStreams]);
 

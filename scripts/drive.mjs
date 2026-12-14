@@ -414,7 +414,7 @@ await step('download an episode', async () => {
   await slow(true);
   await openSeries();
   await page.run(`document.querySelectorAll('.episode-hit')[1].click()`);
-  await until('the sources', () => page.run(`document.querySelector('.sources-panel, aside')?.innerText.includes('E2') && document.querySelectorAll('.dl-source-btn').length >= 10`));
+  await until('the sources', () => page.run(`document.querySelector('.sources-panel .source-card')?.textContent.includes('tt9900001.2.2.') && document.querySelectorAll('.dl-source-btn').length >= 10`));
   await page.click('.dl-source-btn');
   await until('the progress on the source', () => has('.dl-source-active'));
   await sleep(3000);
