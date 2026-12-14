@@ -56,6 +56,10 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   fit: 'fit',
 };
 
+export const SKIP_STEPS: readonly number[] = [5, 10, 15, 30];
+
+export const normalizeSkipStep = (raw: string | undefined) => (SKIP_STEPS.includes(Number(raw)) ? Number(raw) : 10);
+
 /** The choices that go on in the next video, where they differ from mpv's start. Speed is kept by the backend. */
 export function keptSettings(s: PlayerSettings): PlayerSetting[] {
   const out: PlayerSetting[] = [];

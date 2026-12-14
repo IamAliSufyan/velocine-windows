@@ -36,6 +36,7 @@ import { type Command, Palette } from './Palette';
 import { Player } from './Player';
 import { SearchPage } from './SearchPage';
 import { Settings } from './Settings';
+import { normalizeSkipStep } from './playerHelpers';
 import { canGoBack, canGoForward, current, move, newHistory, open, type Page, THEMES, themeById } from './shell';
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
@@ -274,6 +275,14 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && (page.name === 'title' || page.name === 'search') && canGoBack(history)) {
           step(-1);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.altKey && !playing) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          setPalette(true);
           e.preventDefault();
         }
         return;
@@ -650,6 +659,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           what={playing.what}
           downloads={downloadsStore}
           autoNext={prefs.autoNext !== 'no'}
+          skipStep={normalizeSkipStep(prefs.skipStep)}
+          subtitlesOff={prefs.subtitles === 'off'}
           onPlay={(title, videoId, name, source, opts) =>
             playSource(title, videoId, name, source, false, opts)
           }
@@ -800,6 +811,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             theme={theme.id}
             heroOn={prefs.hero !== 'off'}
             autoNext={prefs.autoNext !== 'no'}
+            skipStep={normalizeSkipStep(prefs.skipStep)}
+            subtitlesOn={prefs.subtitles !== 'off'}
             closeButton={normalizeCloseButtonPref(prefs.closeButton)}
             downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
@@ -808,6 +821,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             onTheme={pickTheme}
             onHero={(on) => updatePref('hero', on ? 'on' : 'off')}
             onAutoNext={(on) => updatePref('autoNext', on ? 'yes' : 'no')}
+            onSkipStep={(s) => updatePref('skipStep', String(s))}
+            onSubtitles={(on) => updatePref('subtitles', on ? 'on' : 'off')}
             onCloseButton={(val) => updatePref('closeButton', val)}
             onDownloadFolder={(folder) => {
               setDownloadSummary((prev) => ({ ...prev, folder }));

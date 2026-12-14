@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api';
 import { CLOSE_BUTTON_OPTIONS } from './downloadsText';
+import { SKIP_STEPS } from './playerHelpers';
 import { fileSize, THEMES } from './shell';
 
 const LOCAL_SERVER = 'http://127.0.0.1:11470/';
@@ -10,6 +11,8 @@ export function Settings(props: {
   theme: string;
   heroOn: boolean;
   autoNext: boolean;
+  skipStep: number;
+  subtitlesOn: boolean;
   closeButton: api.CloseButtonPref;
   downloadFolder: string;
   version: string;
@@ -18,6 +21,8 @@ export function Settings(props: {
   onTheme: (id: string) => void;
   onHero: (on: boolean) => void;
   onAutoNext: (on: boolean) => void;
+  onSkipStep: (seconds: number) => void;
+  onSubtitles: (on: boolean) => void;
   onCloseButton: (value: api.CloseButtonPref) => void;
   onDownloadFolder: (folder: string) => void;
   onServer: (address: string) => void;
@@ -131,6 +136,47 @@ export function Settings(props: {
                 <span class="switch-knob" />
               </span>
             </button>
+          </div>
+          <div class="row">
+            <div>
+              <strong>Subtitles</strong>
+              <p class="note">Show subtitles when a video starts, if it has them. C opens them in the player.</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              class="dl-switch-btn"
+              aria-checked={props.subtitlesOn}
+              aria-label="Subtitles"
+              onClick={(e) => {
+                setSwitchNoAnim(e.detail === 0);
+                props.onSubtitles(!props.subtitlesOn);
+              }}
+            >
+              <span class={`switch-track ${props.subtitlesOn ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
+                <span class="switch-knob" />
+              </span>
+            </button>
+          </div>
+          <div class="row dl-setting-stack">
+            <div>
+              <strong>Skip step</strong>
+              <p class="note">How far the left and right arrow keys and the skip buttons jump.</p>
+            </div>
+            <div class="dl-close-choices" role="radiogroup" aria-label="Skip step">
+              {SKIP_STEPS.map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  role="radio"
+                  aria-checked={step === props.skipStep}
+                  class={`choice-btn dl-close-choice ${step === props.skipStep ? 'active' : ''}`}
+                  onClick={() => props.onSkipStep(step)}
+                >
+                  {step} s
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>

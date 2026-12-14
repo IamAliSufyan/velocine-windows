@@ -58,7 +58,6 @@ const REST_AFTER = 2500;
 const CONTROLS_HEIGHT = 90;
 const FEEDBACK_MS = 900;
 const HOVER_DELAY_MS = 120;
-const SKIP = 10;
 const TIME_LEFT_KEY = 'velocine.player.timeLeft';
 
 function readTimeLeftPref(): boolean {
@@ -115,6 +114,8 @@ export function Player(props: {
   startPlay?: () => Promise<void>;
   what?: PlayingWhat;
   autoNext?: boolean;
+  skipStep: number;
+  subtitlesOff: boolean;
   onPlay?: (
     title: api.Title,
     videoId: string,
@@ -127,6 +128,7 @@ export function Player(props: {
 }) {
   const playKey = props.playKey ?? props.name;
   const autoNext = props.autoNext !== false;
+  const skipStep = props.skipStep;
   const isSeries = Boolean(props.what && props.what.title.type === 'series');
 
   const [loaded, setLoaded] = useState(false);
@@ -217,6 +219,8 @@ export function Player(props: {
   onCloseRef.current = props.onClose;
   const autoNextRef = useRef(autoNext);
   autoNextRef.current = autoNext;
+  // Starts with the choice in Settings; a choice in the player then counts for the next episodes.
+  const subtitlesOffRef = useRef(props.subtitlesOff);
   const timeRef = useRef(time);
   timeRef.current = time;
   const settingsRef = useRef(settings);
@@ -536,6 +540,7 @@ export function Player(props: {
 
   function selectPrimarySub(id: number | null) {
     setActiveAddonPrimary(null);
+    subtitlesOffRef.current = id === null;
     void api.playerSet({ kind: 'subtitle', value: id });
     if (id === null) {
       setActiveAddonSecondary(null);
@@ -551,7 +556,10 @@ export function Player(props: {
 
   function pickAddonSub(sub: api.AddonSubtitle, second: boolean) {
     if (second) setActiveAddonSecondary(sub.index);
-    else setActiveAddonPrimary(sub.index);
+    else {
+      setActiveAddonPrimary(sub.index);
+      subtitlesOffRef.current = false;
+    }
     void api.useAddonSubtitle(sub.index, second);
   }
 
@@ -629,6 +637,7 @@ export function Player(props: {
         setLoaded(true);
         // Every video gets a new mpv: what was chosen for the last one is sent again.
         for (const setting of keptSettings(settingsRef.current)) void api.playerSet(setting);
+        if (subtitlesOffRef.current) void api.playerSet({ kind: 'subtitle', value: null });
       }
       else if (e.kind === 'paused') setPaused(e.value);
       else if (e.kind === 'time') {
@@ -1017,14 +1026,14 @@ export function Player(props: {
         e.preventDefault();
         e.stopPropagation();
         wake();
-        void api.seekBy(-SKIP);
-        showFeedback(`-${SKIP} s`);
+        void api.seekBy(-skipStep);
+        showFeedback(`-${skipStep} s`);
       } else if (k === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();
         wake();
-        void api.seekBy(SKIP);
-        showFeedback(`+${SKIP} s`);
+        void api.seekBy(skipStep);
+        showFeedback(`+${skipStep} s`);
       } else if (k === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
@@ -1395,18 +1404,18 @@ export function Player(props: {
             <button
               type="button"
               class="icon-button"
-              title="Back 10 seconds (Left)"
-              aria-label="Back 10 seconds"
-              onClick={() => void api.seekBy(-SKIP)}
+              title={`Back ${skipStep} seconds (Left)`}
+              aria-label={`Back ${skipStep} seconds`}
+              onClick={() => void api.seekBy(-skipStep)}
             >
               <RotateCcw size={20} />
             </button>
             <button
               type="button"
               class="icon-button"
-              title="Forward 10 seconds (Right)"
-              aria-label="Forward 10 seconds"
-              onClick={() => void api.seekBy(SKIP)}
+              title={`Forward ${skipStep} seconds (Right)`}
+              aria-label={`Forward ${skipStep} seconds`}
+              onClick={() => void api.seekBy(skipStep)}
             >
               <RotateCw size={20} />
             </button>

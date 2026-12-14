@@ -145,11 +145,7 @@ kbd {
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(to top, var(--bg), transparent 60%), linear-gradient(to right, var(--bg), rgb(0 0 0 / 0.5) 50%, transparent);
 }
-.title-text { position: relative; display: grid; justify-items: start; gap: 14px; max-width: 620px; padding-top: min(24vh, 220px); }
-.title-text img { max-width: 420px; max-height: 130px; object-fit: contain; object-position: left bottom; }
-.title-text h1 { font-size: 40px; line-height: 46px; letter-spacing: -0.02em; }
 .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-weight: 500; font-size: 13px; line-height: 18px; }
-.title-text p { user-select: text; }
 .skeleton { border-radius: 8px; background: var(--surface-hover); }
 
 /* Settings */
@@ -571,7 +567,7 @@ kbd {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 5px; background: rgb(255 255 255 / .22) content-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: rgb(255 255 255 / .4); }
-.row-track, .cw-track, .nav-tabs, .season-tabs { scrollbar-width: none; }
+.row-track, .nav-tabs, .season-tabs { scrollbar-width: none; }
 .row-head { justify-content: flex-start; padding: 0 0 12px; }
 .row-head h2 { font-size: 18px; }
 .row-count, .tab-count { color: var(--text-3); font-size: 12px; }
@@ -601,7 +597,6 @@ kbd {
 .poster-card.active .poster-box { outline: 2px solid var(--accent); }
 .card-progress { position: absolute; z-index: 1; right: 0; bottom: 0; left: 0; height: 4px; background: rgb(0 0 0 / .7); }
 .card-progress-fill { height: 100%; background: var(--accent); }
-.cw-track { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 10px; }
 .cw-card { flex: 0 0 280px; width: 280px; }
 .cw-hit { position: relative; display: block; width: 280px; height: 158px; overflow: hidden; border-radius: 8px; background: var(--surface); }
 .cw-thumb, .cw-thumb img { width: 100%; height: 100%; object-fit: cover; }

@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Users,
@@ -480,6 +481,8 @@ export function TitlePage(props: {
   const inLib = state?.inLibrary ?? lib.inLibrary.has(id);
   const isWatched = state?.watched ?? lib.watchedIds.has(id);
   const primaryLabel = resumeLabel(state, activeVideo, isSeries);
+  const startOverSource =
+    primaryLabel.startsWith('Resume') && activeVideoId && !activeDoneDownload ? (visibleSources[0] ?? sortedAll[0]) : undefined;
   const bg = detail?.background || detail?.poster || null;
   const activeSortOption = SORT_OPTIONS.find((o) => o.id === sortId) ?? SORT_OPTIONS[0];
   const hasSourceFilters = quick !== 'all' || activeChips.size > 0 || sourceSearch.trim().length > 0;
@@ -535,6 +538,17 @@ export function TitlePage(props: {
                     <Play size={16} fill="currentColor" />
                     <span>{pendingPlay && !streamsDone ? 'Starting...' : primaryLabel}</span>
                   </button>
+
+                  {startOverSource && (
+                    <button
+                      type="button"
+                      class="button"
+                      onClick={() => onPlaySource(detail, activeVideoId!, playDisplayName, startOverSource, true)}
+                    >
+                      <RotateCcw size={16} />
+                      <span>Start over</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

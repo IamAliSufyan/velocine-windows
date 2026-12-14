@@ -258,6 +258,7 @@ async function step(name, run) {
   } catch (e) {
     failed.push(name);
     console.log(`Failed step "${name}": ${e.message}`);
+    console.log(await page.run(`window.__TAURI_INTERNALS__.invoke('downloads').then((d) => 'downloads: ' + JSON.stringify(d.items.map((i) => [i.episodeName, i.state, i.error])))`).catch(String));
     picture(`failed-${name.replaceAll(' ', '-')}`);
   }
 }
@@ -357,10 +358,13 @@ await step('next episode', async () => {
   await page.key('ArrowRight', 39);
   await until('the next episode card', () => has('.upnext-card'));
   picture('30-up-next', '-Video');
-  await playing('E9', 60);
+  await playing('S2 E1', 60); // season 1 ends with episode 8
   expect('the next episode starts by itself', true);
-  await page.key(...ESC);
+  await page.key('5', 53); // half way, so there is something to resume
+  await until('the middle', async () => (await page.seconds()) > 160);
+  await sleep(1000);
 });
+await until('the end of the player', async () => !(await has('.player')) || void (await page.key(...ESC)));
 await page.key('1', 49, CTRL);
 await page.home();
 
@@ -380,6 +384,28 @@ const openSeries = async () => {
 };
 const visible = () => execFileSync('pwsh', ['-NoProfile', '-Command', "@(Get-Process velocine-windows | Where-Object MainWindowHandle -ne 0).Count"]).toString().trim() !== '0';
 const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+await step('start over', async () => {
+  await page.key(',', 188, CTRL);
+  await until('the settings', () => has('.settings [aria-label="Subtitles"]'));
+  await page.click('.settings [aria-label="Subtitles"]');
+  await press('.settings', '30 s');
+  await sleep(500);
+  picture('30b-settings');
+  await openSeries();
+  await press('.title-actions', 'Start over', 40);
+  await playing('S2 E1');
+  expect('Start over plays from the beginning', (await page.seconds()) < 30);
+  await page.key('c', 67);
+  await until('subtitles to be off', () => active('Off'));
+  expect('subtitles start off when chosen in Settings', true);
+  await page.key('c', 67);
+  const at = await page.seconds();
+  await page.key('ArrowRight', 39);
+  await until('the 30 second jump', async () => (await page.seconds()) >= at + 28);
+  expect('Right skips the chosen 30 seconds', true);
+  await page.key(...ESC);
+  await until('the title page', async () => !(await has('.player')));
+});
 await step('download an episode', async () => {
   await page.key('4', 52, CTRL);
   await press('.downloads-page', 'Clear finished'); // the one from the player

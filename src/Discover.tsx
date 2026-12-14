@@ -1,5 +1,5 @@
 import { Check, Eye, EyeOff, LayoutGrid, PanelRightClose, PanelRightOpen, Play, Plus, RotateCcw, X } from 'lucide-preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import { Card, CardSkeleton, type LibraryActions } from './Card';
 import {
@@ -54,6 +54,26 @@ export function Discover(props: {
 
   const reqSeq = useRef(0);
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<{ key: string; top: number } | null>(null);
+
+  // The preview makes the grid narrower, so the rows change: the chosen poster stays where it was on the screen.
+  const cardAt = (key: string) => gridRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+  function rememberPlace(title: api.Title | null) {
+    const top = title && cardAt(titleKey(title))?.getBoundingClientRect().top;
+    placeRef.current = title && top != null ? { key: titleKey(title), top } : null;
+  }
+  useLayoutEffect(() => {
+    const place = placeRef.current;
+    placeRef.current = null;
+    const card = place && cardAt(place.key);
+    if (card) card.closest('.page')?.scrollBy({ top: card.getBoundingClientRect().top - place.top, behavior: 'instant' });
+  }, [selected, showPreview]);
+
+  function togglePreview(on: boolean) {
+    rememberPlace(selected);
+    onPref('discoverPreview', on ? 'on' : 'off');
+  }
 
   const loadCatalogs = useCallback(() => {
     let stale = false;
@@ -288,7 +308,7 @@ export function Discover(props: {
             title={showPreview ? 'Hide preview panel' : 'Show preview panel'}
             aria-label={showPreview ? 'Hide preview panel' : 'Show preview panel'}
             aria-pressed={showPreview}
-            onClick={() => onPref('discoverPreview', showPreview ? 'off' : 'on')}
+            onClick={() => togglePreview(!showPreview)}
           >
             {showPreview ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
           </button>
@@ -321,7 +341,7 @@ export function Discover(props: {
             </div>
           )}
 
-          <div class={`poster-grid ${compact ? 'compact' : ''}`}>
+          <div ref={gridRef} class={`poster-grid ${compact ? 'compact' : ''}`}>
             {catsLoading || loading
               ? Array.from({ length: 18 }).map((_, i) => <CardSkeleton key={i} compact={compact} />)
               : visibleItems.map((item) => (
@@ -332,7 +352,10 @@ export function Discover(props: {
                     compact={compact}
                     active={selected ? titleKey(selected) === titleKey(item) : false}
                     onOpen={(t) => onOpenTitle(t)}
-                    onClick={(t) => setSelected(t)}
+                    onClick={(t) => {
+                      rememberPlace(t);
+                      setSelected(t);
+                    }}
                     onDblClick={(t) => onOpenTitle(t)}
                   />
                 ))}
@@ -375,7 +398,7 @@ export function Discover(props: {
             lib={lib}
             onOpen={() => onOpenTitle(selected)}
             onPlay={() => onOpenTitle(selected, { autoPlay: true })}
-            onHide={() => onPref('discoverPreview', 'off')}
+            onHide={() => togglePreview(false)}
           />
         )}
       </div>

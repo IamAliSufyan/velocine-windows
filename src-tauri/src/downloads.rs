@@ -15,7 +15,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::commands::{Session, State, file_name, lock, now, start_player, work};
 use crate::download_plan::{
-    MAX_CONCURRENT, MAX_RETRIES, ResumeAction, SeasonDownloadPlan, approx_source_bytes,
+    MAX_CONCURRENT, MAX_RETRIES, ResumeAction, SeasonDownloadPlan,
     check_free_space, existing_ancestor, ext_from_content_type, ext_from_source, is_within_folder,
     next_to_start, notification_body, parse_filter_pref, part_path, resume_decision, retry_delay,
     target_path, unique_path,
@@ -771,8 +771,8 @@ fn run_worker(app: AppHandle, id: String, cancel: Arc<CancelSignal>) {
             total: row.size,
         }
     } else {
-        let known_or_approx = row.size.or_else(|| approx_source_bytes(&row.source));
-        let space_err = known_or_approx.and_then(|needed_total| {
+        // Only a size the server gave. The size in a source's name can be that of a whole season.
+        let space_err = row.size.and_then(|needed_total| {
             let remaining = needed_total.saturating_sub(row.done);
             check_free_space(remaining, free_space(&folder)).err()
         });

@@ -433,14 +433,6 @@ pub fn check_free_space(needed: u64, available: Option<u64>) -> Result<(), Strin
     Ok(())
 }
 
-pub fn approx_source_bytes(source: &StreamItem) -> Option<u64> {
-    let gb = source.facts.size_gb?;
-    if !gb.is_finite() || gb <= 0.0 {
-        return None;
-    }
-    Some((gb * 1024.0 * 1024.0 * 1024.0) as u64)
-}
-
 pub fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;

@@ -24,6 +24,7 @@ import {
   languageName,
   languagesFromSource,
   matchEpisodeSource,
+  normalizeSkipStep,
   previousAction,
   qualityPrefFromSource,
   shouldAutoAdvance,
@@ -405,5 +406,13 @@ describe('settings in the next video', () => {
       { kind: 'nightMode', value: true },
       { kind: 'fit', value: 'fill' },
     ]);
+  });
+});
+
+describe('normalizeSkipStep', () => {
+  it('keeps the offered steps and falls back to 10', () => {
+    expect(normalizeSkipStep('30')).toBe(30);
+    expect(normalizeSkipStep(undefined)).toBe(10);
+    expect(normalizeSkipStep('7')).toBe(10);
   });
 });
