@@ -22,6 +22,7 @@ use crate::download_plan::{
 };
 use crate::http;
 use crate::local;
+use crate::player_tools::{self, PlayingSource};
 use crate::store::{DownloadRow, DownloadState};
 use crate::stremio::meta::{MetaItem, Video};
 use crate::stremio::season_plan::{self, Pick};
@@ -626,7 +627,7 @@ fn run_worker(app: AppHandle, id: String, cancel: Arc<CancelSignal>) {
     }
 
     let playable = match streams::resolve_playable(&row.source, &state.server()) {
-        Ok(p) => p,
+        Ok((p, _)) => p,
         Err(msg) => {
             finish_failed(&app, &state, &id, row.done, row.size, msg);
             return;
@@ -1658,6 +1659,7 @@ pub async fn play_download(app: AppHandle, id: String) -> Result<(), String> {
         if !target.is_file() {
             return Err("That downloaded file is no longer on disk.".to_string());
         }
+        let ticket = s.play_request.next();
         let start_s = s.library().ok().and_then(|list| {
             list.into_iter()
                 .find(|i| {
@@ -1667,15 +1669,13 @@ pub async fn play_download(app: AppHandle, id: String) -> Result<(), String> {
                 })
                 .map(|i| i.time_offset / 1000.0)
         });
-        let session = Session::new(row.title, row.video_id);
-        start_player(
-            app,
-            s,
-            &target.to_string_lossy(),
-            start_s,
-            &BTreeMap::new(),
-            Some(session),
-        )
+        let video = s.cached_video(&row.title.kind, &row.title.id, &row.video_id);
+        let media_title = player_tools::format_media_title(&row.title.name, video.as_ref(), Some(&row.video_id));
+        // With its source, so that "up next" looks for the same kind.
+        let session = Session::new(row.title, row.video_id).with_source(row.source);
+        let path = target.to_string_lossy().into_owned();
+        let kind = PlayingSource::Local(path.clone());
+        start_player(app, s, ticket, &path, start_s, &BTreeMap::new(), Some(session), kind, media_title, true)
     })
     .await
 }

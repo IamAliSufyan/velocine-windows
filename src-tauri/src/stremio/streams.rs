@@ -70,7 +70,6 @@ pub struct Playable {
     pub create_body: Option<Value>,
 }
 
-#[allow(dead_code)] // the player and downloads use it next
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subtitle {
@@ -237,25 +236,26 @@ pub fn with_file_idx(mut playable: Playable, file_idx: i32) -> Playable {
     playable
 }
 
-/// Resolves a source to a ready-to-fetch Playable URL, posting the torrent create request when needed.
-pub fn resolve_playable(source: &StreamItem, server: &str) -> Result<Playable, String> {
+/// Resolves a source to a ready-to-fetch address and its file number, posting the torrent create request when needed.
+pub fn resolve_playable(source: &StreamItem, server: &str) -> Result<(Playable, i32), String> {
     let mut playable = playable_url(source, server)
         .ok_or_else(|| "This source can't be opened.".to_string())?;
+    let mut file_idx = source.file_idx;
     if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
         let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
             format!("Could not start the stream ({e}). Check that the streaming server is running.")
         })?;
         if source.file_idx < 0 {
-            let idx = res
+            file_idx = res
                 .get("guessedFileIdx")
                 .and_then(Value::as_i64)
                 .and_then(|n| i32::try_from(n).ok())
                 .filter(|&n| n >= 0)
                 .unwrap_or(0);
-            playable = with_file_idx(playable, idx);
+            playable = with_file_idx(playable, file_idx);
         }
     }
-    Ok(playable)
+    Ok((playable, file_idx))
 }
 
 /// Asks every stream addon at once (15 s timeout), reporting as each answers while keeping addon order.
@@ -349,7 +349,6 @@ fn fetch_streams(
 }
 
 /// Fetches subtitles for a video from one addon.
-#[allow(dead_code)] // the player and downloads use it next
 pub fn subtitles(
     addon: &Addon,
     kind: &str,
@@ -366,7 +365,6 @@ pub fn subtitles(
     Ok(parse_subtitles(&res))
 }
 
-#[allow(dead_code)] // the player and downloads use it next
 pub fn parse_subtitles(res: &Value) -> Vec<Subtitle> {
     res.get("subtitles")
         .and_then(Value::as_array)

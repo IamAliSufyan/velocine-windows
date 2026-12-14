@@ -119,7 +119,7 @@ await page.see('From your addons', 25);
 await sleep(2000);
 picture('03-search');
 await page.key('Enter', 13);
-await until('the title', () => page.run(`!!document.querySelector('.title-text .facts')`));
+await until('the title', () => page.run(`!!document.querySelector('.title-page-v2 .title-heading, .title-page-v2 .title-logo')`));
 await sleep(2500);
 picture('04-title');
 await page.key('ArrowLeft', 37, ALT);
@@ -191,7 +191,7 @@ const saved = async (id) => (await fetch('http://127.0.0.1:11470/test/log').then
 page = await open();
 await page.home();
 await page.key('3', 51, CTRL);
-await page.see('Sign in to see your library');
+await page.see('Local files work offline');
 await page.clickText('Sign in');
 await page.see('Sign in to Stremio');
 await page.fill('input[type=email]', 'test@example.com');

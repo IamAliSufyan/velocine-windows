@@ -3,6 +3,7 @@ mod commands;
 mod http;
 mod local;
 mod mpv;
+mod player_tools;
 mod secret;
 mod store;
 mod stremio;
@@ -90,6 +91,14 @@ pub fn run() {
             commands::seek_by,
             commands::seek_to,
             commands::set_volume,
+            commands::player_set,
+            commands::audio_devices,
+            commands::player_stats,
+            commands::addon_subtitles,
+            commands::use_addon_subtitle,
+            commands::up_next,
+            commands::hover_picture,
+            commands::set_mini,
             downloads::download_add,
             downloads::download_season,
             downloads::download_season_start,

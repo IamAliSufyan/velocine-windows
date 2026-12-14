@@ -363,7 +363,7 @@ export function Library(props: {
           ))}
         </div>
 
-        {tab === 'local' && (
+        {tab === 'local' && (folders.length > 0 || localError) && (
           <button type="button" class="button primary small" onClick={() => void handleAddFolder()}>
             <FolderPlus size={15} /> Add folder
           </button>
@@ -492,28 +492,27 @@ export function Library(props: {
             </div>
           )}
 
-          <div class="folder-strip">
-            <span class="folder-label">Watched folders</span>
-            <div class="folder-list">
-              {folders.map((folder) => (
-                <span key={folder} class="folder-pill" title={folder}>
-                  <FolderOpen size={13} />
-                  <span class="folder-path">{folder}</span>
-                  <button
-                    type="button"
-                    class="folder-remove"
-                    aria-label={`Remove folder ${folder}`}
-                    onClick={() => void handleRemoveFolder(folder)}
-                  >
-                    <X size={13} />
-                  </button>
-                </span>
-              ))}
-              {folders.length === 0 && (
-                <span class="note">No folders added yet. Click Add folder to pick a video folder.</span>
-              )}
+          {folders.length > 0 && (
+            <div class="folder-strip">
+              <span class="folder-label">Watched folders</span>
+              <div class="folder-list">
+                {folders.map((folder) => (
+                  <span key={folder} class="folder-pill" title={folder}>
+                    <FolderOpen size={13} />
+                    <span class="folder-path">{folder}</span>
+                    <button
+                      type="button"
+                      class="folder-remove"
+                      aria-label={`Remove folder ${folder}`}
+                      onClick={() => void handleRemoveFolder(folder)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {localError && (
             <div class="inline-error" role="alert">
@@ -557,9 +556,11 @@ export function Library(props: {
                   ? 'Add a folder on this computer to browse and play local video files.'
                   : 'None of your selected folders currently contain supported video files.'}
               </p>
-              <button type="button" class="button primary" onClick={() => void handleAddFolder()}>
-                <FolderPlus size={16} /> Add folder
-              </button>
+              {folders.length === 0 && (
+                <button type="button" class="button primary" onClick={() => void handleAddFolder()}>
+                  <FolderPlus size={16} /> Add folder
+                </button>
+              )}
             </div>
           ) : null}
         </div>

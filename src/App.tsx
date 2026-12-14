@@ -380,6 +380,15 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     [narrow, signedIn, prefs.hero, go, toggleRail, pickTheme, accountChanged, updatePref],
   );
 
+  // Closing to the tray ends the video.
+  useEffect(() => {
+    const stop = listen('player-closed', () => {
+      setPlaying(null);
+      refreshLibrary();
+    });
+    return () => void stop.then((s) => s());
+  }, [refreshLibrary]);
+
   // The video is under the page, so nothing of the app may cover it.
   if (playing) {
     return (
