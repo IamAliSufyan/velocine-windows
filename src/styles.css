@@ -807,18 +807,98 @@ kbd {
 .dl-switch-btn:active:not(:disabled) { transform: scale(0.97); }
 .dl-switch-btn .switch-track.no-anim,
 .dl-switch-btn .switch-track.no-anim .switch-knob { transition: none; }
+.dl-source-row {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.dl-source-row .source-card {
+  flex: 1; min-width: 0; width: auto;
+  border: 0; border-radius: 7px; background: transparent;
+  transition: transform 140ms var(--ease-out);
+}
+.dl-source-row .source-card:active:not(:disabled) { transform: scale(0.97); }
+.dl-source-row .source-card:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.dl-source-btn {
+  position: relative; flex: none; width: 34px; height: 34px; margin-right: 6px;
+  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+}
+.dl-source-btn.dl-source-done { color: var(--good); }
+.dl-offline-card {
+  border-color: color-mix(in srgb, var(--good), transparent 55%);
+  background: color-mix(in srgb, var(--good), transparent 91%);
+  transition: transform 140ms var(--ease-out), border-color 120ms ease, background-color 120ms ease;
+}
+.dl-offline-card:active:not(:disabled) { transform: scale(0.97); }
+.dl-offline-card:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.dl-offline-top { flex-wrap: wrap; gap: 4px 8px; }
+.dl-offline-heading {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+  color: var(--text); font-size: 14px; line-height: 20px; font-weight: 600;
+}
+.dl-offline-heading svg { flex: none; color: var(--good); }
+.dl-offline-tag {
+  margin-left: auto; flex: none; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--good), transparent 84%);
+  color: var(--good); font-size: 11px; line-height: 16px; font-weight: 600;
+}
+.dl-offline-size { display: inline-flex; align-items: center; gap: 3px; }
+.dl-seasons-bar { flex-wrap: wrap; gap: 8px 10px; }
+.dl-season-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dl-season-btn {
+  transition: transform 140ms var(--ease-out), background-color 120ms ease, color 120ms ease;
+}
+.dl-season-btn:active:not(:disabled) { transform: scale(0.97); }
+.dl-season-btn:disabled { opacity: 0.55; }
+.dl-season-veil { z-index: 50; }
+.dl-season-dialog { width: min(500px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
+.dl-season-dialog h2 { overflow-wrap: anywhere; }
+.dl-season-group { display: grid; gap: 5px; min-width: 0; }
+.dl-season-group-title { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-3); }
+.dl-season-list {
+  margin: 0; padding: 8px 10px; list-style: none; display: grid; gap: 4px;
+  max-height: 132px; overflow: auto; min-width: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.dl-season-list li {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; line-height: 18px; color: var(--text-2);
+}
+.dl-season-dialog-actions { flex-wrap: wrap; }
+.dl-episode-row .episode-info { flex: 1; min-width: 0; }
+.dl-ep-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; min-width: 0; }
+.dl-ep-badge {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 1px 7px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--good), transparent 65%);
+  background: color-mix(in srgb, var(--good), transparent 86%);
+  color: var(--good); font-size: 11px; line-height: 16px; font-weight: 600;
+  white-space: nowrap;
+}
 @media (hover: hover) {
   .dl-row:hover { border-color: var(--line-strong); background: var(--surface-hover); }
   .dl-top-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
   .dl-pop-row:hover { background: var(--surface-hover); }
   .dl-close-check:hover { color: var(--text); }
   .dl-switch-btn:hover:not(:disabled) { background: var(--surface-hover); }
+  .dl-source-row:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+  .dl-source-row .source-card:hover { border-color: transparent; background: transparent; }
+  .dl-source-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+  .dl-source-btn.dl-source-done:hover:not(:disabled) { color: var(--good); }
+  .dl-offline-card:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--good), transparent 35%);
+    background: color-mix(in srgb, var(--good), transparent 84%);
+  }
+  .dl-season-btn:hover:not(:disabled) {
+    border-color: var(--line-strong); background: var(--surface-hover); color: var(--text);
+  }
 }
 @media (max-width: 700px) {
   .dl-children { padding-left: 14px; margin-left: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dl-group-row, .dl-top-btn, .dl-pop-action, .dl-close-choice, .dl-switch-btn { transition: none; }
+  .dl-group-row, .dl-top-btn, .dl-pop-action, .dl-close-choice, .dl-switch-btn,
+  .dl-source-row .source-card, .dl-source-btn, .dl-offline-card, .dl-season-btn { transition: none; }
   .dl-pop.animate { animation: none; }
-  .dl-group-row:active, .dl-switch-btn:active { transform: none; }
+  .dl-group-row:active, .dl-switch-btn:active,
+  .dl-source-row .source-card:active, .dl-offline-card:active, .dl-season-btn:active { transform: none; }
 }

@@ -1,6 +1,6 @@
-/** Pure helpers for the Downloads page: formatting, grouping, totals, bulk action, and progress merge. */
+/** Pure helpers for Downloads: formatting, grouping, totals, bulk action, progress merge, and title-page state. */
 
-import type { CloseButtonPref, DownloadItem, DownloadProgress, DownloadsSummary, Title } from './api';
+import type { CloseButtonPref, DownloadItem, DownloadProgress, DownloadsSummary, SeasonPlan, StreamItem, Title, Video } from './api';
 
 const KB = 1024;
 const MB = KB * 1024;
@@ -591,4 +591,217 @@ export function formatPopoverItemStatus(
     case 'done':
       return 'Done';
   }
+}
+
+export interface SourceDownloadButtonState {
+  kind: 'idle' | 'active' | 'done';
+  ratio: number | null;
+  tone: 'running' | 'paused';
+  title: string;
+  ariaLabel: string;
+}
+
+export interface DownloadedCardMeta {
+  quality: string | null;
+  size: string | null;
+  fileLine: string;
+}
+
+const SOURCE_STATE_PRIORITY: Record<Exclude<DownloadItem['state'], 'failed'>, number> = {
+  done: 0,
+  running: 1,
+  queued: 2,
+  paused: 3,
+};
+
+/** Checks whether two StreamItems refer to the exact same source. */
+export function isSameDownloadSource(a: StreamItem, b: StreamItem): boolean {
+  if (a.infoHash && b.infoHash) {
+    return (
+      a.infoHash.toLowerCase() === b.infoHash.toLowerCase() &&
+      (a.fileIdx ?? -1) === (b.fileIdx ?? -1)
+    );
+  }
+  if (a.url && b.url) {
+    return a.url === b.url;
+  }
+  if (a.infoHash || b.infoHash || a.url || b.url) return false;
+  return (
+    (a.addonName ?? '') === (b.addonName ?? '') &&
+    (a.name ?? '') === (b.name ?? '') &&
+    (a.title ?? '') === (b.title ?? '')
+  );
+}
+
+/** Finds the active or finished download matching a specific title, video, and source. */
+export function findSourceDownload(
+  items: readonly DownloadItem[],
+  titleId: string,
+  videoId: string,
+  source: StreamItem,
+): DownloadItem | null {
+  let best: DownloadItem | null = null;
+  let bestRank = Number.POSITIVE_INFINITY;
+
+  for (const item of items) {
+    if (item.state === 'failed') continue;
+    if (item.title.id !== titleId || item.videoId !== videoId) continue;
+    if (!isSameDownloadSource(item.source, source)) continue;
+
+    const rank = SOURCE_STATE_PRIORITY[item.state];
+    if (best === null || rank < bestRank || (rank === bestRank && item.addedAt > best.addedAt)) {
+      best = item;
+      bestRank = rank;
+    }
+  }
+
+  return best;
+}
+
+/** Derives the icon state, progress ring ratio, and accessible labels for a source card download button. */
+export function sourceDownloadStatus(item: DownloadItem | null): SourceDownloadButtonState {
+  if (!item || item.state === 'failed') {
+    return {
+      kind: 'idle',
+      ratio: null,
+      tone: 'running',
+      title: 'Download',
+      ariaLabel: 'Download source',
+    };
+  }
+  if (item.state === 'done') {
+    return {
+      kind: 'done',
+      ratio: 1,
+      tone: 'running',
+      title: 'Downloaded, open Downloads',
+      ariaLabel: 'Downloaded. Open Downloads',
+    };
+  }
+  const ratio = progressRatio(item);
+  if (item.state === 'running') {
+    const pct = ratio !== null ? Math.round(ratio * 100) : null;
+    return {
+      kind: 'active',
+      ratio,
+      tone: 'running',
+      title: pct !== null ? `Downloading (${pct}%), open Downloads` : 'Downloading, open Downloads',
+      ariaLabel: pct !== null ? `Downloading ${pct}%. Open Downloads` : 'Downloading. Open Downloads',
+    };
+  }
+  if (item.state === 'queued') {
+    return {
+      kind: 'active',
+      ratio: item.done > 0 ? ratio : null,
+      tone: 'paused',
+      title: 'Waiting in Downloads, open Downloads',
+      ariaLabel: 'Waiting in Downloads. Open Downloads',
+    };
+  }
+  return {
+    kind: 'active',
+    ratio,
+    tone: 'paused',
+    title: 'Paused in Downloads, open Downloads',
+    ariaLabel: 'Paused in Downloads. Open Downloads',
+  };
+}
+
+/** Maps each finished download of `titleId` by its videoId, keeping the newest if duplicates exist. */
+export function doneDownloadsByVideo(
+  items: readonly DownloadItem[],
+  titleId: string,
+): Map<string, DownloadItem> {
+  const map = new Map<string, DownloadItem>();
+  for (const item of items) {
+    if (item.state !== 'done' || item.title.id !== titleId) continue;
+    const prev = map.get(item.videoId);
+    if (!prev || item.addedAt > prev.addedAt) {
+      map.set(item.videoId, item);
+    }
+  }
+  return map;
+}
+
+/** Finds a finished download for the given title and video (movie or episode), or null. */
+export function findDoneDownloadForVideo(
+  items: readonly DownloadItem[],
+  titleId: string,
+  videoId: string,
+): DownloadItem | null {
+  let best: DownloadItem | null = null;
+  for (const item of items) {
+    if (item.state !== 'done' || item.title.id !== titleId || item.videoId !== videoId) continue;
+    if (!best || item.addedAt > best.addedAt) best = item;
+  }
+  return best;
+}
+
+/** Formats quality, size, and file line for the "Downloaded file" source card. */
+export function formatDownloadedCardMeta(item: DownloadItem): DownloadedCardMeta {
+  const { facts } = item.source;
+  const quality =
+    facts.resolution ||
+    (facts.quality === 4
+      ? '4K'
+      : facts.quality === 3
+        ? '1080p'
+        : facts.quality === 2
+          ? '720p'
+          : facts.quality === 1
+            ? '480p'
+            : null);
+  const bytes = item.size !== null && item.size > 0 ? item.size : item.done;
+  const size = bytes > 0 ? formatBytes(bytes) : null;
+  const cleanFile = item.fileName?.trim();
+  const fileLine =
+    cleanFile ||
+    (facts.lines.length > 0 ? facts.lines.join(' · ') : formatDownloadMediaTitle(item));
+  return { quality, size, fileLine };
+}
+
+/** Formats the "Download season N" button and dialog title. */
+export function formatSeasonDownloadLabel(season: number): string {
+  return season === 0 ? 'Download specials' : `Download season ${season}`;
+}
+
+/** Formats the confirm button label inside the season download dialog. */
+export function formatSeasonAddButtonLabel(count: number): string {
+  return count === 1 ? 'Add 1 download' : `Add ${count} downloads`;
+}
+
+/** Formats the summary text in the season download dialog (episode count and total size when known). */
+export function formatSeasonPlanSummary(
+  plan: Pick<SeasonPlan, 'picks' | 'missing' | 'have' | 'totalGb' | 'unknownSizes'>,
+): string {
+  const count = plan.picks.length;
+  if (count === 0) {
+    if (plan.have.length > 0 && plan.missing.length === 0) {
+      return 'All episodes in this season are already in Downloads.';
+    }
+    if (plan.have.length === 0 && plan.missing.length > 0) {
+      return 'No sources were found for the episodes in this season.';
+    }
+    if (plan.have.length > 0 && plan.missing.length > 0) {
+      return 'No new episodes can be added from this season.';
+    }
+    return 'There are no released episodes to download in this season.';
+  }
+
+  const epText =
+    count === 1 ? '1 episode will be added to Downloads.' : `${count} episodes will be added to Downloads.`;
+  if (Number.isFinite(plan.totalGb) && plan.totalGb > 0) {
+    const sizeText = formatBytes(plan.totalGb * GB);
+    if (plan.unknownSizes > 0) {
+      return `${epText} Known size: ${sizeText} (${plan.unknownSizes} with unknown size).`;
+    }
+    return `${epText} Total size: ${sizeText}.`;
+  }
+  return epText;
+}
+
+/** Formats a single episode entry inside the season download dialog lists. */
+export function formatSeasonEpisodeLabel(video: Pick<Video, 'episode' | 'title'>): string {
+  const cleanTitle = video.title?.trim();
+  return cleanTitle ? `E${video.episode} · ${cleanTitle}` : `Episode ${video.episode}`;
 }

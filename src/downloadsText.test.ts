@@ -1,17 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import type { DownloadItem, DownloadProgress, Title } from './api';
+import type { DownloadItem, DownloadProgress, SeasonPlan, StreamItem, Title, Video } from './api';
 import {
   applyDownloadProgress,
   bulkButtonAction,
   CLOSE_BUTTON_OPTIONS,
+  doneDownloadsByVideo,
+  findDoneDownloadForVideo,
+  findSourceDownload,
   formatBadgeCount,
   formatBytes,
+  formatDownloadedCardMeta,
   formatDownloadMediaTitle,
   formatEpisodeSubtitle,
   formatHeaderSummary,
   formatPopoverItemName,
   formatPopoverItemStatus,
   formatProgressLine,
+  formatSeasonAddButtonLabel,
+  formatSeasonDownloadLabel,
+  formatSeasonEpisodeLabel,
+  formatSeasonPlanSummary,
   formatSeriesGroupMeta,
   formatSeriesGroupSummary,
   formatSpeed,
@@ -19,6 +27,7 @@ import {
   formatTopbarDownloadLabel,
   groupDownloads,
   hasFinishedDownloads,
+  isSameDownloadSource,
   isUnfinishedDownload,
   normalizeCloseButtonPref,
   overallDownloadProgress,
@@ -26,6 +35,7 @@ import {
   popoverDownloadItems,
   progressRatio,
   seriesGroupProgressRatio,
+  sourceDownloadStatus,
   unfinishedDownloadCount,
 } from './downloadsText';
 
@@ -483,5 +493,206 @@ describe('topbar, badge, popover and close preference helpers', () => {
       expect(opt.label).not.toContain('—');
       expect(opt.note).not.toContain('—');
     }
+  });
+});
+
+function makeStream(overrides: Partial<StreamItem> = {}): StreamItem {
+  return {
+    name: overrides.name ?? '1080p',
+    title: overrides.title ?? '1080p stream',
+    url: overrides.url,
+    infoHash: overrides.infoHash,
+    fileIdx: overrides.fileIdx,
+    addonName: overrides.addonName ?? 'Mock Source',
+    facts: overrides.facts ?? {
+      lines: ['Test 1080p'],
+      chips: [],
+      quality: 3,
+      resolution: '1080p',
+      hdr: false,
+      dv: false,
+      hevc: true,
+      atmos: false,
+      channels: null,
+      sizeGb: 2.1,
+      seeders: 100,
+      heavy: false,
+    },
+  };
+}
+
+function makeVideo(season: number, episode: number, title: string | null = null): Video {
+  return {
+    id: `tt9900001:${season}:${episode}`,
+    season,
+    episode,
+    title,
+    released: '2024-01-10',
+    overview: null,
+    thumbnail: null,
+  };
+}
+
+describe('title page source and episode download helpers', () => {
+  it('matches exact sources by URL, infoHash + fileIdx, or fallback text', () => {
+    const u1 = makeStream({ url: 'https://example.invalid/a.mkv' });
+    const u2 = makeStream({ url: 'https://example.invalid/b.mkv' });
+    expect(isSameDownloadSource(u1, { ...u1 })).toBe(true);
+    expect(isSameDownloadSource(u1, u2)).toBe(false);
+
+    const t1 = makeStream({ infoHash: 'AABBCC', fileIdx: 0 });
+    const t2 = makeStream({ infoHash: 'aabbcc', fileIdx: 0 });
+    const t3 = makeStream({ infoHash: 'aabbcc', fileIdx: 1 });
+    expect(isSameDownloadSource(t1, t2)).toBe(true);
+    expect(isSameDownloadSource(t1, t3)).toBe(false);
+    expect(isSameDownloadSource(u1, t1)).toBe(false);
+
+    const n1 = makeStream({ addonName: 'Addon', name: 'A', title: 'B' });
+    const n2 = makeStream({ addonName: 'Addon', name: 'A', title: 'B' });
+    const n3 = makeStream({ addonName: 'Other', name: 'A', title: 'B' });
+    expect(isSameDownloadSource(n1, n2)).toBe(true);
+    expect(isSameDownloadSource(n1, n3)).toBe(false);
+  });
+
+  it('finds active or finished downloads for an exact source and ignores failed entries', () => {
+    const srcA = makeStream({ url: 'https://example.invalid/a.mkv' });
+    const srcB = makeStream({ url: 'https://example.invalid/b.mkv' });
+    const items = [
+      makeItem({ id: 'f1', title: movieTitle, videoId: movieTitle.id, source: srcB, state: 'failed' }),
+      makeItem({ id: 'q1', title: movieTitle, videoId: movieTitle.id, source: srcA, state: 'queued', addedAt: 10 }),
+      makeItem({ id: 'd1', title: movieTitle, videoId: movieTitle.id, source: srcA, state: 'done', addedAt: 20 }),
+      makeItem({ id: 'ep', title: seriesTitle, videoId: 'tt9900001:1:4', source: srcA, state: 'running', addedAt: 30 }),
+    ];
+
+    expect(findSourceDownload(items, movieTitle.id, movieTitle.id, srcA)?.id).toBe('d1');
+    expect(findSourceDownload(items, movieTitle.id, movieTitle.id, srcB)).toBeNull();
+    expect(findSourceDownload(items, seriesTitle.id, 'tt9900001:1:4', srcA)?.id).toBe('ep');
+    expect(findSourceDownload(items, seriesTitle.id, 'tt9900001:1:5', srcA)).toBeNull();
+  });
+
+  it('derives source card download button states without em dashes', () => {
+    const idle = sourceDownloadStatus(null);
+    expect(idle.kind).toBe('idle');
+    expect(idle.title).toBe('Download');
+
+    const running = sourceDownloadStatus(
+      makeItem({ state: 'running', done: 1 * GB, size: 2 * GB }),
+    );
+    expect(running.kind).toBe('active');
+    expect(running.tone).toBe('running');
+    expect(running.ratio).toBe(0.5);
+    expect(running.title).toBe('Downloading (50%), open Downloads');
+
+    const queued = sourceDownloadStatus(makeItem({ state: 'queued', done: 0, size: 2 * GB }));
+    expect(queued.kind).toBe('active');
+    expect(queued.ratio).toBeNull();
+    expect(queued.tone).toBe('paused');
+
+    const paused = sourceDownloadStatus(makeItem({ state: 'paused', done: 1 * GB, size: 4 * GB }));
+    expect(paused.kind).toBe('active');
+    expect(paused.ratio).toBe(0.25);
+    expect(paused.tone).toBe('paused');
+
+    const done = sourceDownloadStatus(makeItem({ state: 'done' }));
+    expect(done.kind).toBe('done');
+    expect(done.title).toBe('Downloaded, open Downloads');
+
+    for (const s of [idle, running, queued, paused, done]) {
+      expect(s.title).not.toContain('—');
+      expect(s.ariaLabel).not.toContain('—');
+    }
+  });
+
+  it('finds done downloads by videoId and formats the Downloaded file card metadata', () => {
+    const items = [
+      makeItem({ id: 'ep1-old', title: seriesTitle, videoId: 'tt9900001:1:1', state: 'done', addedAt: 100 }),
+      makeItem({
+        id: 'ep1-new',
+        title: seriesTitle,
+        videoId: 'tt9900001:1:1',
+        season: 1,
+        episode: 1,
+        episodeName: 'The Signal Tower',
+        state: 'done',
+        fileName: 'Test.Series.1.S01E01.mkv',
+        size: Math.round(1.3 * GB),
+        done: Math.round(1.3 * GB),
+        addedAt: 200,
+      }),
+      makeItem({ id: 'ep2-run', title: seriesTitle, videoId: 'tt9900001:1:2', state: 'running', addedAt: 300 }),
+      makeItem({ id: 'm1', title: movieTitle, videoId: movieTitle.id, state: 'done', size: null, done: 900 * MB, fileName: '' }),
+    ];
+
+    const byVideo = doneDownloadsByVideo(items, seriesTitle.id);
+    expect(byVideo.size).toBe(1);
+    expect(byVideo.get('tt9900001:1:1')?.id).toBe('ep1-new');
+    expect(findDoneDownloadForVideo(items, seriesTitle.id, 'tt9900001:1:2')).toBeNull();
+    expect(findDoneDownloadForVideo(items, movieTitle.id, movieTitle.id)?.id).toBe('m1');
+
+    expect(formatDownloadedCardMeta(items[1])).toEqual({
+      quality: '1080p',
+      size: '1.3 GB',
+      fileLine: 'Test.Series.1.S01E01.mkv',
+    });
+    expect(formatDownloadedCardMeta(items[3])).toEqual({
+      quality: '1080p',
+      size: '900 MB',
+      fileLine: 'Nosferatu',
+    });
+  });
+
+  it('formats season download labels, summary, and episode entries', () => {
+    expect(formatSeasonDownloadLabel(1)).toBe('Download season 1');
+    expect(formatSeasonDownloadLabel(0)).toBe('Download specials');
+    expect(formatSeasonAddButtonLabel(1)).toBe('Add 1 download');
+    expect(formatSeasonAddButtonLabel(6)).toBe('Add 6 downloads');
+    expect(formatSeasonEpisodeLabel(makeVideo(1, 4, 'North Pier'))).toBe('E4 · North Pier');
+    expect(formatSeasonEpisodeLabel(makeVideo(1, 5, null))).toBe('Episode 5');
+
+    const ep1 = makeVideo(1, 1, 'The Signal Tower');
+    const ep2 = makeVideo(1, 2, 'Harbor Fog');
+    const src = makeStream({ url: 'https://example.invalid/ep.mkv' });
+
+    const withTotal: SeasonPlan = {
+      picks: [{ video: ep1, source: src }, { video: ep2, source: src }],
+      missing: [],
+      have: [],
+      totalGb: 4.5,
+      unknownSizes: 0,
+    };
+    expect(formatSeasonPlanSummary(withTotal)).toBe('2 episodes will be added to Downloads. Total size: 4.5 GB.');
+
+    const withUnknown: SeasonPlan = {
+      picks: [{ video: ep1, source: src }, { video: ep2, source: src }],
+      missing: [],
+      have: [],
+      totalGb: 2.2,
+      unknownSizes: 1,
+    };
+    expect(formatSeasonPlanSummary(withUnknown)).toBe(
+      '2 episodes will be added to Downloads. Known size: 2.2 GB (1 with unknown size).',
+    );
+
+    const allUnknownSize: SeasonPlan = {
+      picks: [{ video: ep1, source: src }],
+      missing: [],
+      have: [],
+      totalGb: 0,
+      unknownSizes: 1,
+    };
+    expect(formatSeasonPlanSummary(allUnknownSize)).toBe('1 episode will be added to Downloads.');
+
+    expect(
+      formatSeasonPlanSummary({ picks: [], missing: [], have: [ep1], totalGb: 0, unknownSizes: 0 }),
+    ).toBe('All episodes in this season are already in Downloads.');
+    expect(
+      formatSeasonPlanSummary({ picks: [], missing: [ep1], have: [], totalGb: 0, unknownSizes: 0 }),
+    ).toBe('No sources were found for the episodes in this season.');
+    expect(
+      formatSeasonPlanSummary({ picks: [], missing: [ep1], have: [ep2], totalGb: 0, unknownSizes: 0 }),
+    ).toBe('No new episodes can be added from this season.');
+    expect(
+      formatSeasonPlanSummary({ picks: [], missing: [], have: [], totalGb: 0, unknownSizes: 0 }),
+    ).toBe('There are no released episodes to download in this season.');
   });
 });
