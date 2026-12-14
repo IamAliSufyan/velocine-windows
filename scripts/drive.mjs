@@ -258,7 +258,7 @@ async function step(name, run) {
   } catch (e) {
     failed.push(name);
     console.log(`Failed step "${name}": ${e.message}`);
-    picture(`failed-${name.replaceAll(' ', '-')}`, '-Video');
+    picture(`failed-${name.replaceAll(' ', '-')}`);
   }
 }
 
@@ -339,7 +339,7 @@ await step('small window', async () => {
   await page.key('p', 80);
   await until('the small window', async () => (await has('.player.mini')) && (await page.run('innerWidth < 700')));
   await sleep(1000);
-  picture('29-small-window', '-Video');
+  picture('29-small-window'); // in the corner, where -Video doesn't look
   await page.key('p', 80);
   await until('the big window', async () => !(await has('.player.mini')) && (await page.run('innerWidth > 800')));
   expect('the small window opens and closes', true);

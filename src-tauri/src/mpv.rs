@@ -382,6 +382,8 @@ impl Player {
             ("idle", "yes"),
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
+            // Without a working sound device the video plays on silently and the sound track stays chosen.
+            ("audio-fallback-to-null", "yes"),
             ("volume-max", "100"),
             ("volume", vol.as_str()),
             ("speed", speed.as_str()),

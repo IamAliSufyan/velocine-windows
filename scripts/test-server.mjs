@@ -324,7 +324,7 @@ function makeSources(videoId) {
       behaviorHints: { bingeGroup: `test-sources|${q}|${direct ? 'direct' : 'peer'}` },
     };
     if (direct) {
-      out.push({ ...base, url: `${STREAM_BASE}/direct/${videoId.includes(':') ? tracks.name : pattern.name}` });
+      out.push({ ...base, url: `${STREAM_BASE}/direct/${videoId.includes(':') ? tracks.name : pattern.name}?source=${i + 1}` });
     } else {
       const hash = Buffer.from(`${videoId}:${i}`).toString('hex').padEnd(40, 'a').slice(0, 40);
       const entry = { ...base, infoHash: hash };
