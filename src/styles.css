@@ -240,10 +240,15 @@ kbd {
 .home-rows { display: grid; gap: 26px; padding-top: 24px; }
 .has-hero .home-rows { padding-right: 32px; padding-left: 32px; }
 .catalog-row, .continue-row { min-width: 0; content-visibility: auto; overflow-clip-margin: 8px; contain-intrinsic-size: auto 350px; }
+/* Slim scrollbars without arrows; rows and tabs have chevrons, the wheel and the arrow keys. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 5px; background: rgb(255 255 255 / .22) content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgb(255 255 255 / .4); }
+.row-track, .cw-track, .nav-tabs, .season-tabs { scrollbar-width: none; }
 .row-head { justify-content: flex-start; padding: 0 0 12px; }
 .row-head h2 { font-size: 18px; }
 .row-count, .tab-count { color: var(--text-3); font-size: 12px; }
-.row-track { display: flex; gap: 14px; overflow-x: auto; padding: 2px 2px 10px; scrollbar-width: thin; }
+.row-track { display: flex; gap: 14px; overflow-x: auto; padding: 2px 2px 10px; }
 .scroll-row { position: relative; }
 .row-wrap { position: relative; }
 .row-chevron { position: absolute; z-index: 2; top: 38%; display: grid; place-items: center; width: 38px; height: 44px; border: 1px solid var(--line-strong); border-radius: 9px; background: color-mix(in srgb,var(--bg),transparent 15%); color: var(--text); opacity: 0; }

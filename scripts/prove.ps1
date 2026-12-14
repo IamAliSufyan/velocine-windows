@@ -80,12 +80,16 @@ try {
   Start-Sleep 60
   & "$PSScriptRoot/screenshot.ps1" "$proof/13-idle.png"
   $all = Get-CimInstance Win32_Process
-  $family = @($app.Id)
+  # Windows reuses process numbers, so a real child is also younger than its parent.
+  $family = @{ [uint32]$app.Id = $app.StartTime }
   do {
     $count = $family.Count
-    $family = @($family) + @($all | Where-Object { $_.ParentProcessId -in $family -and $_.ProcessId -notin $family } | ForEach-Object ProcessId)
+    foreach ($p in $all) {
+      $parent = $family[$p.ParentProcessId]
+      if ($parent -and -not $family.ContainsKey($p.ProcessId) -and $p.CreationDate -ge $parent) { $family[$p.ProcessId] = $p.CreationDate }
+    }
   } while ($family.Count -gt $count)
-  $table = Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $_.IDProcess -in $family } | ForEach-Object {
+  $table = Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $family.ContainsKey([uint32]$_.IDProcess) } | ForEach-Object {
     $process = $_
     $line = ($all | Where-Object ProcessId -eq $process.IDProcess).CommandLine
     [pscustomobject]@{
