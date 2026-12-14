@@ -1,7 +1,8 @@
 //! Account, settings, and video playback commands. Browsing lives in browse.rs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,12 +11,14 @@ use serde_json::{Value, json};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::mpv::{Player, PlayerEvent};
+use crate::mpv::{self, AudioDevice, Player, PlayerEvent, PlayerOptions, PlayerSetting};
+use crate::player_tools::{self, HoverState, Latest, PlayerStats, PlayingSource};
 use crate::store::Store;
 use crate::stremio::account::{self, LinkCode};
 use crate::stremio::addon::{self, Addon};
 use crate::stremio::library::LibraryItem;
-use crate::stremio::meta::{self, MetaDetail, MetaItem};
+use crate::stremio::meta::{self, MetaDetail, MetaItem, Video};
+use crate::stremio::next;
 use crate::stremio::streams::{self, StreamItem};
 use crate::stremio::{progress, server};
 use crate::video_window::VideoWindow;
@@ -31,22 +34,65 @@ const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
 const SAVE_EVERY_S: u64 = 120;
 const MIN_SAVE_POSITION_S: u64 = 10;
 
+#[derive(Clone)]
+pub(crate) struct FetchedSubtitle {
+    pub(crate) url: String,
+    pub(crate) lang: String,
+    pub(crate) addon_name: String,
+    pub(crate) file_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddonSubtitle {
+    pub index: usize,
+    pub lang: String,
+    pub addon_name: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpNext {
+    pub video: Video,
+    pub source: Option<StreamItem>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SavedWindow {
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    maximized: bool,
+    fullscreen: bool,
+}
+
 pub(crate) struct Playing {
+    pub(crate) generation: u64,
+    pub(crate) active: Arc<AtomicBool>,
+    event_gate: Arc<Mutex<()>>,
     pub(crate) player: Player,
     pub(crate) window: VideoWindow,
     pub(crate) session: Option<Session>,
+    pub(crate) source_kind: PlayingSource,
+    pub(crate) addon_subtitles: Vec<FetchedSubtitle>,
 }
 
 #[derive(Clone)]
 pub(crate) struct Session {
     pub(crate) title: MetaItem,
     pub(crate) video_id: String,
+    pub(crate) source: Option<StreamItem>,
     pub(crate) seen: Arc<Mutex<Seen>>,
 }
 
 impl Session {
     pub(crate) fn new(title: MetaItem, video_id: String) -> Self {
-        Self { title, video_id, seen: Arc::new(Mutex::new(Seen::default())) }
+        Self { title, video_id, source: None, seen: Arc::new(Mutex::new(Seen::default())) }
+    }
+
+    pub(crate) fn with_source(mut self, source: StreamItem) -> Self {
+        self.source = Some(source);
+        self
     }
 }
 
@@ -74,6 +120,12 @@ impl Seen {
                 false
             }
             PlayerEvent::Paused(true) => true,
+            PlayerEvent::Ended => {
+                if self.duration_s > 0 {
+                    self.position_s = self.duration_s;
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -93,6 +145,10 @@ pub struct State {
     key: Mutex<Option<String>>,
     file: Mutex<Option<PathBuf>>,
     playing: Mutex<Option<Playing>>,
+    next_generation: AtomicU64,
+    play_request: Latest,
+    hover: HoverState,
+    mini: Mutex<Option<SavedWindow>>,
     pub(crate) library_write: Mutex<()>,
 }
 
@@ -108,6 +164,10 @@ impl State {
             key: Mutex::new(key),
             file: Mutex::new(file),
             playing: Mutex::new(None),
+            next_generation: AtomicU64::new(0),
+            play_request: Latest::default(),
+            hover: HoverState::default(),
+            mini: Mutex::new(None),
             library_write: Mutex::new(()),
         }
     }
@@ -205,6 +265,14 @@ impl State {
 
     fn server(&self) -> String {
         self.store.get_pref("server").unwrap_or_else(|| server::LOCAL.into())
+    }
+
+    fn cached_video(&self, kind: &str, id: &str, video_id: &str) -> Option<Video> {
+        let detail: MetaDetail = self
+            .store
+            .get_stale(&format!("meta:{kind}:{id}"))
+            .and_then(|v| serde_json::from_value(v).ok())?;
+        detail.videos.into_iter().find(|v| v.id == video_id)
     }
 }
 
@@ -335,12 +403,17 @@ pub async fn clear_cache(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn play_file(app: AppHandle) -> Result<(), String> {
     work(app, |app, s| {
+        let ticket = s.play_request.next();
         let file = lock(&s.file).take().ok_or("There is no video to play")?;
-        start_player(app, s, &file.to_string_lossy(), None, &BTreeMap::new(), None)
+        let path_str = file.to_string_lossy().into_owned();
+        let media_title = player_tools::format_media_title(&file_name(&file), None, None);
+        let source_kind = PlayingSource::Local(path_str.clone());
+        start_player(app, s, ticket, &path_str, None, &BTreeMap::new(), None, source_kind, media_title, true)
     })
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn play_source(
     app: AppHandle,
@@ -349,13 +422,18 @@ pub async fn play_source(
     name: String,
     source: StreamItem,
     from_start: bool,
+    start_ms: Option<u64>,
+    save_progress: Option<bool>,
 ) -> Result<(), String> {
     work(app, move |app, s| {
+        let ticket = s.play_request.next();
         if title.name.is_empty() && !name.is_empty() {
             title.name = name;
         }
-        let mut playable = streams::playable_url(&source, &s.server())
+        let server_url = s.server();
+        let mut playable = streams::playable_url(&source, &server_url)
             .ok_or_else(|| "This source can't be played.".to_string())?;
+        let mut resolved_file_idx = source.file_idx;
         if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
             let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
                 format!("Could not start the stream ({e}). Check that the streaming server is running.")
@@ -367,20 +445,41 @@ pub async fn play_source(
                     .and_then(|n| i32::try_from(n).ok())
                     .filter(|&n| n >= 0)
                     .unwrap_or(0);
+                resolved_file_idx = idx;
                 playable = streams::with_file_idx(playable, idx);
             }
         }
-        let start_s = if from_start {
-            None
-        } else {
+        let saved_offset_ms = if start_ms.is_none() && !from_start {
             s.library().ok().and_then(|list| {
                 list.into_iter()
                     .find(|i| i.id == title.id && i.video_id.as_deref() == Some(video_id.as_str()) && i.time_offset > 0.0)
-                    .map(|i| i.time_offset / 1000.0)
+                    .map(|i| i.time_offset)
             })
+        } else {
+            None
         };
-        let session = Session::new(title, video_id);
-        start_player(app, s, &playable.url, start_s, &playable.headers, Some(session))
+        let start_s = player_tools::resolve_start_seconds(start_ms, from_start, saved_offset_ms);
+        let source_kind = match source.info_hash.as_deref() {
+            Some(hash) => PlayingSource::Torrent {
+                stats_url: player_tools::torrent_stats_url(&server_url, hash, resolved_file_idx),
+            },
+            None => PlayingSource::Http { url: playable.url.clone(), headers: playable.headers.clone() },
+        };
+        let video = s.cached_video(&title.kind, &title.id, &video_id);
+        let media_title = player_tools::format_media_title(&title.name, video.as_ref(), Some(&video_id));
+        let session = Session::new(title, video_id).with_source(source);
+        start_player(
+            app,
+            s,
+            ticket,
+            &playable.url,
+            start_s,
+            &playable.headers,
+            Some(session),
+            source_kind,
+            media_title,
+            save_progress.unwrap_or(true),
+        )
     })
     .await
 }
@@ -388,30 +487,66 @@ pub async fn play_source(
 #[tauri::command]
 pub async fn play_local(app: AppHandle, path: String) -> Result<(), String> {
     work(app, move |app, s| {
+        let ticket = s.play_request.next();
         let target = crate::browse::check_local_path(&path, &s.saved_folders())?;
         let session = crate::browse::local_session(s, &target);
-        start_player(app, s, &target.to_string_lossy(), None, &BTreeMap::new(), session)
+        let media_title = session
+            .as_ref()
+            .and_then(|sess| {
+                let video = s.cached_video(&sess.title.kind, &sess.title.id, &sess.video_id);
+                player_tools::format_media_title(&sess.title.name, video.as_ref(), Some(&sess.video_id))
+            })
+            .or_else(|| player_tools::format_media_title(&file_name(&target), None, None));
+        let path_str = target.to_string_lossy().into_owned();
+        let source_kind = PlayingSource::Local(path_str.clone());
+        start_player(app, s, ticket, &path_str, None, &BTreeMap::new(), session, source_kind, media_title, true)
     })
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_player(
     app: &AppHandle,
     s: &State,
+    ticket: u64,
     source: &str,
     start_s: Option<f64>,
     headers: &BTreeMap<String, String>,
     session: Option<Session>,
+    source_kind: PlayingSource,
+    media_title: Option<String>,
+    save_old: bool,
 ) -> Result<(), String> {
     let mut playing = lock(&s.playing);
-    stop(app, playing.take());
+    if !s.play_request.is_current(ticket) {
+        return Ok(());
+    }
+    stop(app, s, playing.take(), save_old, false);
+    if !s.play_request.is_current(ticket) {
+        return Ok(());
+    }
     let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
     let window = on_main(app, |app| {
         VideoWindow::new(&app.get_webview_window("main").ok_or("The window is gone")?)
     })??;
+    let generation = s.next_generation.fetch_add(1, Ordering::AcqRel) + 1;
+    s.hover.set_generation(generation);
+    let active = Arc::new(AtomicBool::new(true));
+    let event_gate = Arc::new(Mutex::new(()));
     let events = app.clone();
     let track = session.clone();
-    let player = Player::new(&dll, window.id(), move |e| {
+    let live = Arc::clone(&active);
+    let gate = Arc::clone(&event_gate);
+    let options = PlayerOptions {
+        volume: player_tools::parse_pref_volume(s.store.get_pref("volume").as_deref()),
+        speed: player_tools::parse_pref_speed(s.store.get_pref("speed").as_deref()),
+        media_title,
+    };
+    let player = Player::new(&dll, window.id(), &options, move |e| {
+        let _event_guard = lock(&gate);
+        if !live.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(ref sess) = track {
             let save = {
                 let mut seen = lock(&sess.seen);
@@ -426,15 +561,27 @@ fn start_player(
                 std::thread::spawn(move || save_snapshot(&app, &title, &video_id, pos, dur, watched));
             }
         }
-        let _ = events.emit("player", e);
+        if live.load(Ordering::Acquire) {
+            let _ = events.emit("player", e);
+        }
     })
     .and_then(|p| p.open(source, start_s, headers).map(|()| p));
     match player {
         Ok(player) => {
-            *playing = Some(Playing { player, window, session });
+            *playing = Some(Playing {
+                generation,
+                active,
+                event_gate,
+                player,
+                window,
+                session,
+                source_kind,
+                addon_subtitles: Vec::new(),
+            });
             Ok(())
         }
         Err(e) => {
+            active.store(false, Ordering::Release);
             let _ = on_main(app, move |_| window.destroy());
             Err(e)
         }
@@ -468,21 +615,35 @@ fn save_snapshot(app: &AppHandle, title: &MetaItem, video_id: &str, pos_s: u64, 
 #[tauri::command]
 pub async fn close_player(app: AppHandle) -> Result<(), String> {
     work(app, |app, s| {
-        stop(app, lock(&s.playing).take());
+        s.play_request.invalidate();
+        let old = lock(&s.playing).take();
+        stop(app, s, old, true, false);
+        restore_mini(app, s);
         Ok(())
     })
     .await
 }
 
 /// The player goes first, on this thread: while it ends, the main thread must be free to answer its window.
-fn stop(app: &AppHandle, playing: Option<Playing>) {
-    if let Some(Playing { player, window, session }) = playing {
+fn stop(app: &AppHandle, s: &State, playing: Option<Playing>, save: bool, wait_for_save: bool) {
+    s.hover.clear();
+    if let Some(Playing { active, event_gate, player, window, session, .. }) = playing {
+        // Mute events before telling libmpv to quit so nothing from the old player reaches the page.
+        let _event_guard = lock(&event_gate);
+        active.store(false, Ordering::Release);
+        drop(_event_guard);
         drop(player);
         let _ = on_main(app, move |_| window.destroy());
-        if let Some(sess) = session
+        if save
+            && let Some(sess) = session
             && let Some((pos, dur, watched)) = lock(&sess.seen).take_save()
         {
-            save_snapshot(app, &sess.title, &sess.video_id, pos, dur, watched);
+            if wait_for_save {
+                save_snapshot(app, &sess.title, &sess.video_id, pos, dur, watched);
+            } else if s.key().is_some() {
+                let app = app.clone();
+                std::thread::spawn(move || save_snapshot(&app, &sess.title, &sess.video_id, pos, dur, watched));
+            }
         }
     }
 }
@@ -493,8 +654,12 @@ pub fn is_playing(state: &State) -> bool {
 
 pub fn stop_and_exit(app: AppHandle) {
     std::thread::spawn(move || {
-        let playing = lock(&app.state::<State>().playing).take();
-        stop(&app, playing);
+        let state = app.state::<State>();
+        state.play_request.invalidate();
+        let playing = lock(&state.playing).take();
+        stop(&app, &state, playing, true, true);
+        // Wait for any in-flight background progress save before exiting.
+        let _guard = lock(&state.library_write);
         app.exit(0);
     });
 }
@@ -548,7 +713,277 @@ pub async fn seek_to(app: AppHandle, seconds: f64) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
-    control(app, move |p| p.set_volume(percent)).await
+    work(app, move |_, s| {
+        if !percent.is_finite() {
+            return Err("Invalid volume.".into());
+        }
+        let clamped = mpv::clamp_volume(percent);
+        let _ = s.store.set_pref("volume", &clamped.to_string());
+        lock(&s.playing)
+            .as_ref()
+            .map_or(Ok(()), |Playing { player, .. }| player.set_volume(clamped as f64).map(drop))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn player_set(app: AppHandle, setting: PlayerSetting) -> Result<(), String> {
+    work(app, move |_, s| {
+        if let PlayerSetting::Speed(rate) = setting {
+            if !rate.is_finite() {
+                return Err("Invalid playback speed.".into());
+            }
+            let speed = mpv::format_decimal(mpv::clamp_speed(rate), 2);
+            let _ = s.store.set_pref("speed", &speed);
+        }
+        lock(&s.playing)
+            .as_mut()
+            .map_or(Ok(()), |Playing { player, .. }| player.apply_setting(&setting))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn audio_devices(app: AppHandle) -> Result<Vec<AudioDevice>, String> {
+    work(app, |_, s| {
+        Ok(lock(&s.playing)
+            .as_ref()
+            .map(|Playing { player, .. }| player.audio_devices())
+            .unwrap_or_default())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn player_stats(app: AppHandle) -> Result<Option<PlayerStats>, String> {
+    work(app, |_, s| {
+        let (raw, stats_url) = {
+            let guard = lock(&s.playing);
+            let Some(p) = guard.as_ref() else {
+                return Ok(None);
+            };
+            (
+                p.player.stats_snapshot(),
+                p.source_kind.torrent_stats_url().map(String::from),
+            )
+        };
+        let torrent = stats_url.as_deref().and_then(player_tools::fetch_torrent_stats);
+        Ok(Some(player_tools::build_stats(&raw, torrent)))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn addon_subtitles(app: AppHandle) -> Result<Vec<AddonSubtitle>, String> {
+    work(app, |_, s| {
+        let (generation, kind, video_id) = {
+            let guard = lock(&s.playing);
+            let Some(p) = guard.as_ref() else {
+                return Ok(Vec::new());
+            };
+            let Some(sess) = p.session.as_ref() else {
+                return Ok(Vec::new());
+            };
+            (p.generation, sess.title.kind.clone(), sess.video_id.clone())
+        };
+        let addons = s.addons()?;
+        let asked: Vec<&Addon> = addons
+            .iter()
+            .filter(|a| a.serves("subtitles", &kind, &video_id))
+            .collect();
+        if asked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let per_addon: Vec<(&str, Vec<streams::Subtitle>)> = std::thread::scope(|scope| {
+            let jobs: Vec<_> = asked
+                .iter()
+                .map(|addon| {
+                    let kind = &kind;
+                    let video_id = &video_id;
+                    scope.spawn(move || {
+                        let list = streams::subtitles(addon, kind, video_id, ADDON_TIMEOUT).unwrap_or_default();
+                        (addon.name.as_str(), list)
+                    })
+                })
+                .collect();
+            jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+        });
+        let mut seen_urls = HashSet::new();
+        let mut fetched = Vec::new();
+        for (addon_name, list) in per_addon {
+            for sub in list {
+                if !mpv::is_web_address(&sub.url) || !seen_urls.insert(sub.url.clone()) {
+                    continue;
+                }
+                let file_name = player_tools::subtitle_file_name(&sub.url, &sub.lang);
+                fetched.push(FetchedSubtitle {
+                    url: sub.url,
+                    lang: sub.lang,
+                    addon_name: addon_name.to_string(),
+                    file_name,
+                });
+            }
+        }
+        let mut guard = lock(&s.playing);
+        let Some(playing) = guard.as_mut().filter(|p| p.generation == generation) else {
+            return Ok(Vec::new());
+        };
+        playing.addon_subtitles = fetched.clone();
+        Ok(fetched
+            .into_iter()
+            .enumerate()
+            .map(|(index, sub)| AddonSubtitle {
+                index,
+                lang: sub.lang,
+                addon_name: sub.addon_name,
+                file_name: sub.file_name,
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn use_addon_subtitle(app: AppHandle, index: usize, second: bool) -> Result<(), String> {
+    work(app, move |_, s| {
+        // The subtitle is downloaded without the lock, so pause and seek go on working.
+        let (core, sub) = {
+            let guard = lock(&s.playing);
+            let playing = guard.as_ref().ok_or("Nothing is playing.")?;
+            let sub = playing.addon_subtitles.get(index).ok_or("That subtitle is no longer available.")?;
+            (playing.player.core(), sub.clone())
+        };
+        core.add_subtitle(&sub.url, &sub.file_name, &sub.lang, second)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn up_next(app: AppHandle) -> Result<Option<UpNext>, String> {
+    work(app, |_, s| {
+        let session = {
+            let guard = lock(&s.playing);
+            guard.as_ref().and_then(|p| p.session.clone())
+        };
+        let Some(sess) = session else {
+            return Ok(None);
+        };
+        let detail = s.meta_detail(&sess.title.kind, &sess.title.id)?;
+        let Some(video) = next::after(&detail, &sess.video_id) else {
+            return Ok(None);
+        };
+        if !player_tools::is_released(&video, now()) {
+            return Ok(None);
+        }
+        let source = if let Some(was) = sess.source.as_ref() {
+            let addons = s.addons()?;
+            let found = streams::load(&addons, &sess.title.kind, &video.id, |_, _| {});
+            next::same_kind(was, &found).cloned()
+        } else {
+            None
+        };
+        Ok(Some(UpNext { video, source }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn hover_picture(app: AppHandle, seconds: f64) -> Result<Option<String>, String> {
+    work(app, move |app, s| {
+        let (generation, source_kind) = {
+            let guard = lock(&s.playing);
+            let Some(p) = guard.as_ref() else {
+                return Ok(None);
+            };
+            (p.generation, p.source_kind.clone())
+        };
+        if source_kind.hover_target().is_none() {
+            return Ok(None);
+        }
+        let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
+        let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        s.hover.capture(generation, &dll, &cache_dir, &source_kind, seconds)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_mini(app: AppHandle, on: bool) -> Result<(), String> {
+    work(app, move |app, s| {
+        if on {
+            if lock(&s.mini).is_some() {
+                return Ok(());
+            }
+            let saved = on_main(app, |app| {
+                let win = app.get_webview_window("main").ok_or("The window is gone")?;
+                let fullscreen = win.is_fullscreen().unwrap_or(false);
+                let maximized = win.is_maximized().unwrap_or(false);
+                let position = win.outer_position().map_err(|e| e.to_string())?;
+                let size = win.inner_size().map_err(|e| e.to_string())?;
+                let monitor = win.current_monitor().ok().flatten();
+                if fullscreen {
+                    let _ = win.set_fullscreen(false);
+                }
+                if maximized {
+                    let _ = win.unmaximize();
+                }
+                let scale = monitor
+                    .as_ref()
+                    .map(|m| m.scale_factor())
+                    .or_else(|| win.scale_factor().ok())
+                    .filter(|f| f.is_finite() && *f > 0.0)
+                    .unwrap_or(1.0);
+                let _ = win.set_min_size(Some(tauri::LogicalSize::new(320.0, 180.0)));
+                let _ = win.set_size(tauri::LogicalSize::new(480.0, 270.0));
+                if let Some(m) = monitor {
+                    let area = m.work_area();
+                    let win_w = (480.0 * scale).round() as u32;
+                    let win_h = (270.0 * scale).round() as u32;
+                    let margin = (16.0 * scale).round() as i32;
+                    let (x, y) = player_tools::mini_position(
+                        area.position.x,
+                        area.position.y,
+                        area.size.width,
+                        area.size.height,
+                        win_w,
+                        win_h,
+                        margin,
+                    );
+                    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+                let _ = win.set_always_on_top(true);
+                Ok::<SavedWindow, String>(SavedWindow { position, size, maximized, fullscreen })
+            })??;
+            let mut slot = lock(&s.mini);
+            if slot.is_none() {
+                *slot = Some(saved);
+            }
+        } else {
+            restore_mini(app, s);
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn restore_mini(app: &AppHandle, s: &State) {
+    let Some(saved) = lock(&s.mini).take() else {
+        return;
+    };
+    let _ = on_main(app, move |app| {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_always_on_top(false);
+            let _ = win.set_min_size(Some(tauri::LogicalSize::new(900.0, 560.0)));
+            let _ = win.set_size(saved.size);
+            let _ = win.set_position(saved.position);
+            if saved.maximized {
+                let _ = win.maximize();
+            }
+            if saved.fullscreen {
+                let _ = win.set_fullscreen(true);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -637,5 +1072,9 @@ mod tests {
         assert!(triggered);
         assert_eq!(seen.take_save(), Some((170, 600, 120)));
         assert_eq!(seen.watched_s, 0);
+
+        // Reaching EOF records full duration and requests a save.
+        assert!(seen.on_event(&PlayerEvent::Ended));
+        assert_eq!(seen.take_save(), Some((600, 600, 0)));
     }
 }

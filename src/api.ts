@@ -116,10 +116,80 @@ export interface LinkCode {
   expiresAtMs: number;
 }
 
+export type TrackKind = 'audio' | 'sub' | 'video';
+
+export interface Track {
+  id: number;
+  kind: TrackKind;
+  lang: string | null;
+  title: string | null;
+  codec: string | null;
+  channels: string | null;
+  selected: boolean;
+  secondary: boolean;
+  external: boolean;
+  forced: boolean;
+  default: boolean;
+  filename: string | null;
+}
+
+export interface Chapter {
+  title: string;
+  time: number;
+}
+
+export type FitMode = 'fit' | 'fill' | '16:9' | '21:9' | 'stretch';
+
+export type PlayerSetting =
+  | { kind: 'audio' | 'subtitle' | 'secondSubtitle'; value: number | null }
+  | { kind: 'audioDelay' | 'subtitleDelay' | 'subtitleSize' | 'subtitlePosition' | 'speed'; value: number }
+  | { kind: 'subtitleBox' | 'nightMode' | 'dialogueBoost'; value: boolean }
+  | { kind: 'fit'; value: FitMode }
+  | { kind: 'audioDevice'; value: string | null };
+
+export interface AudioDevice {
+  name: string;
+  description: string;
+}
+
+export interface TorrentStats {
+  speed: number;
+  peers: number;
+}
+
+export interface PlayerStats {
+  videoCodec: string | null;
+  hwdec: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  droppedFrames: number;
+  audioCodec: string | null;
+  audioChannels: string | null;
+  videoBitrate: number | null;
+  cacheSeconds: number | null;
+  hdr: string | null;
+  torrent: TorrentStats | null;
+}
+
+export interface AddonSubtitle {
+  index: number;
+  lang: string;
+  addonName: string;
+  fileName: string;
+}
+
+export interface UpNext {
+  video: Video;
+  source: StreamItem | null;
+}
+
 export type PlayerEvent =
-  | { kind: 'loaded' | 'ended' }
+  | { kind: 'loaded' | 'ended' | 'next' | 'previous' }
   | { kind: 'paused' | 'buffering'; value: boolean }
-  | { kind: 'time' | 'duration' | 'volume'; value: number }
+  | { kind: 'time' | 'duration' | 'buffered' | 'volume' | 'speed'; value: number }
+  | { kind: 'tracks'; value: Track[] }
+  | { kind: 'chapters'; value: Chapter[] }
   | { kind: 'failed'; value: string };
 
 export const start = () => invoke<Start>('start');
@@ -164,10 +234,26 @@ export const clearCache = () => invoke<void>('clear_cache');
 
 /** Plays the file the app was opened with. */
 export const playFile = () => invoke<void>('play_file');
-export const playSource = (title: Title, videoId: string, name: string, source: StreamItem, fromStart = false) => invoke<void>('play_source', { title, videoId, name, source, fromStart });
+export const playSource = (
+  title: Title,
+  videoId: string,
+  name: string,
+  source: StreamItem,
+  fromStart = false,
+  startMs?: number | null,
+  saveProgress = true,
+) => invoke<void>('play_source', { title, videoId, name, source, fromStart, startMs: startMs ?? null, saveProgress });
 export const playLocal = (path: string) => invoke<void>('play_local', { path });
 export const closePlayer = () => invoke<void>('close_player');
 export const togglePause = () => invoke<void>('toggle_pause');
 export const seekBy = (seconds: number) => invoke<void>('seek_by', { seconds });
 export const seekTo = (seconds: number) => invoke<void>('seek_to', { seconds });
 export const setVolume = (percent: number) => invoke<void>('set_volume', { percent });
+export const playerSet = (setting: PlayerSetting) => invoke<void>('player_set', { setting });
+export const audioDevices = () => invoke<AudioDevice[]>('audio_devices');
+export const playerStats = () => invoke<PlayerStats | null>('player_stats');
+export const addonSubtitles = () => invoke<AddonSubtitle[]>('addon_subtitles');
+export const useAddonSubtitle = (index: number, second = false) => invoke<void>('use_addon_subtitle', { index, second });
+export const upNext = () => invoke<UpNext | null>('up_next');
+export const hoverPicture = (seconds: number) => invoke<string | null>('hover_picture', { seconds });
+export const setMini = (on: boolean) => invoke<void>('set_mini', { on });

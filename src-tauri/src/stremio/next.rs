@@ -53,7 +53,6 @@ pub fn initial_season(detail: &MetaDetail, item: Option<&LibraryItem>) -> i32 {
 }
 
 /// The episode after video_id; None after the last regular episode (specials are not "next").
-#[allow(dead_code)] // the player and downloads use it next
 pub fn after(detail: &MetaDetail, video_id: &str) -> Option<Video> {
     let list = episodes(detail);
     let pos = list.iter().position(|v| v.id == video_id)?;
@@ -66,7 +65,6 @@ pub fn after(detail: &MetaDetail, video_id: &str) -> Option<Video> {
 }
 
 /// The next episode's source most like `was`: same bingeGroup, then same addon+name, then same addon, then first.
-#[allow(dead_code)] // the player and downloads use it next
 pub fn same_kind<'a>(was: &StreamItem, list: &'a [StreamItem]) -> Option<&'a StreamItem> {
     if list.is_empty() {
         return None;

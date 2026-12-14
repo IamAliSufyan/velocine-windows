@@ -69,7 +69,6 @@ pub struct Playable {
     pub create_body: Option<Value>,
 }
 
-#[allow(dead_code)] // the player and downloads use it next
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subtitle {
@@ -327,7 +326,6 @@ fn fetch_streams(
 }
 
 /// Fetches subtitles for a video from one addon.
-#[allow(dead_code)] // the player and downloads use it next
 pub fn subtitles(
     addon: &Addon,
     kind: &str,
@@ -344,7 +342,6 @@ pub fn subtitles(
     Ok(parse_subtitles(&res))
 }
 
-#[allow(dead_code)] // the player and downloads use it next
 pub fn parse_subtitles(res: &Value) -> Vec<Subtitle> {
     res.get("subtitles")
         .and_then(Value::as_array)
