@@ -68,7 +68,8 @@ async function open(...args) {
     seconds: () => page.run(`(() => { const [m, s] = document.querySelector('.player time').innerText.split(' / ')[0].split(':'); return m * 60 + +s; })()`),
     async close() {
       const ended = once(app, 'exit');
-      await page.run(`document.querySelector('.caption .close').click()`);
+      // Not awaited: the app can be gone before it answers.
+      page.run(`document.querySelector('.caption .close').click()`).catch(() => {});
       await Promise.race([ended, sleep(10_000).then(() => { throw new Error('The app did not close'); })]);
       await sleep(1500);
     },
