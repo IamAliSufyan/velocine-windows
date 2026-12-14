@@ -1,4 +1,5 @@
 mod browse;
+mod calendar;
 mod commands;
 mod http;
 mod local;
@@ -8,6 +9,7 @@ mod secret;
 mod skip;
 mod store;
 mod stremio;
+mod taskbar;
 mod video_window;
 mod download_plan;
 mod downloads;
@@ -105,6 +107,8 @@ pub fn run() {
             commands::use_addon_subtitle,
             commands::up_next,
             skip::skip_times,
+            calendar::calendar,
+            calendar::check_new_episodes,
             commands::hover_picture,
             commands::set_mini,
             downloads::download_add,
@@ -121,6 +125,7 @@ pub fn run() {
             downloads::play_download,
             tray::close_to_tray,
             tray::quit_app,
+            taskbar::taskbar_buttons,
             updates::check_update,
             updates::download_update,
             updates::install_update,

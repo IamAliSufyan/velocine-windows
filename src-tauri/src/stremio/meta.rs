@@ -46,6 +46,8 @@ pub struct MetaDetail {
     pub item: MetaItem,
     pub videos: Vec<Video>,
     pub cast: Vec<String>,
+    /// When a film comes out.
+    pub released: Option<String>,
     /// YouTube id of the first trailer.
     pub trailer: Option<String>,
 }
@@ -119,6 +121,7 @@ impl MetaDetail {
             item: MetaItem::parse(obj),
             videos,
             cast,
+            released: str_field(obj, "released"),
             trailer: obj.pointer("/trailers/0").and_then(|t| str_field(t, "source")),
         }
     }

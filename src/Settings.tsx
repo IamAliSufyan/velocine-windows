@@ -8,6 +8,34 @@ import { UpdateRow, type UpdatesStore } from './Updates';
 
 const LOCAL_SERVER = 'http://127.0.0.1:11470/';
 
+function SwitchRow(props: { name: string; note: string; on: boolean; onChange: (on: boolean) => void }) {
+  // Pressed with the keyboard it changes at once; only a click slides.
+  const [still, setStill] = useState(false);
+  return (
+    <div class="row">
+      <div>
+        <strong>{props.name}</strong>
+        <p class="note">{props.note}</p>
+      </div>
+      <button
+        type="button"
+        class="dl-switch-btn"
+        role="switch"
+        aria-label={props.name}
+        aria-checked={props.on}
+        onClick={(e) => {
+          setStill(e.detail === 0);
+          props.onChange(!props.on);
+        }}
+      >
+        <span class={`switch-track ${props.on ? 'on' : ''} ${still ? 'no-anim' : ''}`} aria-hidden="true">
+          <span class="switch-knob" />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export function Settings(props: {
   signedIn: boolean;
   theme: string;
@@ -22,6 +50,10 @@ export function Settings(props: {
   downloadFolder: string;
   version: string;
   autoUpdate: boolean;
+  showCalendar: boolean;
+  onShowCalendar: (on: boolean) => void;
+  episodeNotices: boolean;
+  onEpisodeNotices: (on: boolean) => void;
   updates: UpdatesStore;
   server: string | undefined;
   online: boolean | null;
@@ -127,6 +159,14 @@ export function Settings(props: {
       </section>
 
       <section>
+        <h2>Calendar</h2>
+        <div class="card">
+          <SwitchRow name="Calendar page" note="Shows when new episodes and films of your library come out." on={props.showCalendar} onChange={props.onShowCalendar} />
+          <SwitchRow name="Tell me about new episodes" note="A Windows notification when something in your library comes out." on={props.episodeNotices} onChange={props.onEpisodeNotices} />
+        </div>
+      </section>
+
+      <section>
         <h2>Playback</h2>
         <div class="card">
           <div class="row dl-setting-stack">
@@ -150,27 +190,7 @@ export function Settings(props: {
             </div>
           </div>
           {props.skipMode !== 'off' && (
-            <div class="row">
-              <div>
-                <strong>Look up intro times online</strong>
-                <p class="note">When a file has no chapters, IntroDB is asked. It sees which episode plays, not your account.</p>
-              </div>
-              <button
-                type="button"
-                class="dl-switch-btn"
-                role="switch"
-                aria-label="Look up intro times online"
-                aria-checked={props.skipOnline}
-                onClick={(e) => {
-                  setSwitchNoAnim(e.detail === 0);
-                  props.onSkipOnline(!props.skipOnline);
-                }}
-              >
-                <span class={`switch-track ${props.skipOnline ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
-                  <span class="switch-knob" />
-                </span>
-              </button>
-            </div>
+            <SwitchRow name="Look up intro times online" note="When a file has no chapters, IntroDB is asked. It sees which episode plays, not your account." on={props.skipOnline} onChange={props.onSkipOnline} />
           )}
           {screens.length > 1 && (
             <div class="row dl-setting-stack">
@@ -332,27 +352,7 @@ export function Settings(props: {
         <h2>About</h2>
         <div class="card">
           <UpdateRow version={props.version} updates={props.updates} />
-          <div class="row">
-            <div>
-              <strong>Automatic updates</strong>
-              <p class="note">New versions install when you close Velocine. When off, you're asked first.</p>
-            </div>
-            <button
-              type="button"
-              class="dl-switch-btn"
-              role="switch"
-              aria-label="Automatic updates"
-              aria-checked={props.autoUpdate}
-              onClick={(e) => {
-                setSwitchNoAnim(e.detail === 0);
-                props.onAutoUpdate(!props.autoUpdate);
-              }}
-            >
-              <span class={`switch-track ${props.autoUpdate ? 'on' : ''} ${switchNoAnim ? 'no-anim' : ''}`} aria-hidden="true">
-                <span class="switch-knob" />
-              </span>
-            </button>
-          </div>
+          <SwitchRow name="Automatic updates" note="New versions install when you close Velocine. When off, you're asked first." on={props.autoUpdate} onChange={props.onAutoUpdate} />
         </div>
       </section>
     </div>

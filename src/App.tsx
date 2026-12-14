@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   Compass,
   Copy,
   Download,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
+import { Calendar } from './Calendar';
 import type { LibraryActions } from './Card';
 import { Discover, PreviewDrawer } from './Discover';
 import { CloseDownloadsDialog, Downloads, type DownloadsStore, TopbarDownloadButton } from './Downloads';
@@ -50,6 +52,7 @@ const TABS = [
   { name: 'discover', label: 'Discover', icon: Compass },
   { name: 'library', label: 'Library', icon: LibraryIcon },
   { name: 'downloads', label: 'Downloads', icon: Download },
+  { name: 'calendar', label: 'Calendar', icon: CalendarDays },
 ] as const;
 
 /** Browser shortcuts that make no sense in an app: reload, print, find, zoom and so on. */
@@ -90,6 +93,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   const [dropping, setDropping] = useState(false);
 
   const autoUpdate = prefs.autoUpdate !== 'no';
+  const showCalendar = prefs.calendar !== 'no';
   const updates = useUpdates(autoUpdate);
 
   const page = current(history);
@@ -223,8 +227,12 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
 
   // The server is checked at start and when the app comes back to the front, never on a timer.
   useEffect(() => {
-    checkServer();
-    const focus = win.onFocusChanged(({ payload }) => payload && checkServer());
+    const look = () => {
+      checkServer();
+      void api.checkNewEpisodes().catch(() => {});
+    };
+    look();
+    const focus = win.onFocusChanged(({ payload }) => payload && look());
     const file = listen<string>('open-file', (e) => {
       // A second file replaces the one that plays: close first, then open on the next turn.
       setPlaying(null);
@@ -268,6 +276,11 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         }
         if (e.key === '4') {
           go({ name: 'downloads' });
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '5' && showCalendar) {
+          go({ name: 'calendar' });
           e.preventDefault();
           return;
         }
@@ -666,6 +679,12 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     />
   );
 
+  const dropVeil = dropping && (
+    <div class="drop-veil" aria-hidden="true">
+      <strong>{playing ? 'Drop subtitles or another video' : 'Drop a video to play it'}</strong>
+    </div>
+  );
+
   // The video is under the page, so nothing of the app may cover it.
   if (playing) {
     return (
@@ -690,6 +709,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           }}
         />
         {closeDialog}
+        {dropVeil}
+        <ToastHost />
       </>
     );
   }
@@ -723,7 +744,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       </header>
 
       <nav class="rail" aria-label="Pages">
-        {TABS.map((t, idx) => {
+        {TABS.filter((t) => t.name !== 'calendar' || showCalendar).map((t, idx) => {
           const badge = t.name === 'downloads' && unfinishedDownloads > 0 ? formatBadgeCount(unfinishedDownloads) : '';
           const ariaLabel = badge ? `${t.label} (${unfinishedDownloads} unfinished)` : t.label;
           return (
@@ -791,6 +812,9 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             onOpenDiscover={() => go({ name: 'discover' })}
           />
         )}
+        {page.name === 'calendar' && (
+          <Calendar onOpenTitle={openTitle} onOpenDiscover={() => go({ name: 'discover' })} />
+        )}
         {page.name === 'search' && (
           <SearchPage
             query={page.query}
@@ -843,6 +867,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             downloadFolder={downloadSummary.folder || prefs.downloadFolder || ''}
             version={start.version}
             autoUpdate={autoUpdate}
+            showCalendar={showCalendar}
+            onShowCalendar={(on) => updatePref('calendar', on ? 'yes' : 'no')}
+            episodeNotices={prefs.episodeNotices !== 'no'}
+            onEpisodeNotices={(on) => updatePref('episodeNotices', on ? 'yes' : 'no')}
             onAutoUpdate={(on) => updatePref('autoUpdate', on ? 'yes' : 'no')}
             updates={updates}
             server={prefs.server}
@@ -893,11 +921,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         </div>
       )}
       <UpdateDialog updates={updates} />
-      {dropping && (
-        <div class="drop-veil" aria-hidden="true">
-          <strong>{playing ? 'Drop subtitles or another video' : 'Drop a video to play it'}</strong>
-        </div>
-      )}
+      {dropVeil}
       <ToastHost />
     </div>
   );

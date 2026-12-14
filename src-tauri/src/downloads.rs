@@ -27,6 +27,7 @@ use crate::store::{DownloadRow, DownloadState, Store};
 use crate::stremio::meta::{MetaItem, Video};
 use crate::stremio::season_plan::{self, Pick};
 use crate::stremio::streams::{self, StreamItem};
+use crate::tray::OverallProgress;
 
 const DB_SAVE_INTERVAL: Duration = Duration::from_secs(5);
 const REPORT_INTERVAL: Duration = Duration::from_secs(1);
@@ -148,6 +149,7 @@ struct ManagerInner {
     workers: HashMap<String, WorkerEntry>,
     live: HashMap<String, LiveStats>,
     last_emitted: HashMap<String, DownloadProgress>,
+    last_overall: OverallProgress,
     reporter_running: bool,
     shutting_down: bool,
     seq: u64,
@@ -166,6 +168,7 @@ impl DownloadManager {
                     workers: HashMap::new(),
                     live: HashMap::new(),
                     last_emitted: HashMap::new(),
+                    last_overall: OverallProgress::Idle,
                     reporter_running: false,
                     shutting_down: false,
                     seq: 0,
@@ -220,9 +223,40 @@ impl DownloadManager {
             !same
         };
         if should_emit {
-            let _ = app.emit("downloads", vec![progress]);
+            self.emit_downloads(app, vec![progress]);
+        } else {
+            self.sync_progress(app);
         }
         crate::tray::refresh_menu(app);
+    }
+
+    fn emit_downloads(&self, app: &AppHandle, updates: Vec<DownloadProgress>) {
+        if !updates.is_empty() {
+            let _ = app.emit("downloads", updates);
+        }
+        self.sync_progress(app);
+    }
+
+    fn sync_progress(&self, app: &AppHandle) {
+        let rows = app.state::<State>().store.list_downloads();
+        let changed = {
+            let mut guard = lock(&self.inner.0);
+            let next = overall_progress(rows.iter().map(|row| match guard.live.get(&row.id) {
+                Some(live) => (DownloadState::Running, live.done, live.size),
+                None => (row.state, row.done, row.size),
+            }));
+            if next == guard.last_overall {
+                false
+            } else {
+                guard.last_overall = next;
+                crate::tray::record_progress(next);
+                true
+            }
+        };
+        // Post to the main thread only after releasing the mutex.
+        if changed {
+            crate::tray::apply_progress(app);
+        }
     }
 
     fn ensure_reporter(&self, app: &AppHandle) {
@@ -629,6 +663,32 @@ impl DownloadManager {
     }
 }
 
+/// Total progress across active (`Queued` or `Running`) rows with a known non-zero size.
+pub fn overall_progress(
+    rows: impl IntoIterator<Item = (DownloadState, u64, Option<u64>)>,
+) -> OverallProgress {
+    let mut any_active = false;
+    let mut done: u128 = 0;
+    let mut total: u128 = 0;
+    for (state, row_done, row_size) in rows {
+        if !matches!(state, DownloadState::Queued | DownloadState::Running) {
+            continue;
+        }
+        any_active = true;
+        if let Some(size) = row_size.filter(|&s| s > 0) {
+            done += u128::from(row_done.min(size));
+            total += u128::from(size);
+        }
+    }
+    if !any_active {
+        return OverallProgress::Idle;
+    }
+    match (done * 100).checked_div(total) {
+        Some(percent) => OverallProgress::Percent(percent.min(100) as u8),
+        None => OverallProgress::Indeterminate,
+    }
+}
+
 fn smoothed_speed(prev: u64, instant_bps: u64) -> u64 {
     if prev == 0 {
         instant_bps
@@ -696,7 +756,7 @@ fn reporter_loop(shared: Arc<(Mutex<ManagerInner>, Condvar)>, app: AppHandle) {
         };
 
         if !changed.is_empty() {
-            let _ = app.emit("downloads", changed);
+            app.state::<State>().downloads.emit_downloads(&app, changed);
         }
     }
 }
@@ -1691,6 +1751,7 @@ pub async fn download_remove(
         }
 
         crate::tray::refresh_menu(app);
+        s.downloads.sync_progress(app);
         s.downloads.schedule(app);
         Ok(())
     })
@@ -2159,5 +2220,44 @@ mod tests {
         assert_ne!(final_path, path);
         assert_eq!(fs::read(&final_path).expect("new file"), b"download");
         assert!(!part.exists());
+    }
+
+    #[test]
+    fn overall_progress_sums_active_rows_with_known_size() {
+        assert_eq!(overall_progress([]), OverallProgress::Idle);
+        assert_eq!(
+            overall_progress([
+                (DownloadState::Done, 100, Some(100)),
+                (DownloadState::Paused, 50, Some(100)),
+                (DownloadState::Failed, 10, Some(100)),
+            ]),
+            OverallProgress::Idle
+        );
+        assert_eq!(
+            overall_progress([
+                (DownloadState::Running, 40, None),
+                (DownloadState::Queued, 0, Some(0)),
+            ]),
+            OverallProgress::Indeterminate
+        );
+        assert_eq!(
+            overall_progress([
+                (DownloadState::Running, 40, Some(100)),
+                (DownloadState::Queued, 0, Some(100)),
+                (DownloadState::Running, 10, None),
+                (DownloadState::Done, 500, Some(500)),
+                (DownloadState::Paused, 50, Some(100)),
+            ]),
+            OverallProgress::Percent(20)
+        );
+        assert_eq!(
+            overall_progress([(DownloadState::Running, 250, Some(200))]),
+            OverallProgress::Percent(100)
+        );
+        let big = u64::MAX / 2;
+        assert_eq!(
+            overall_progress([(DownloadState::Running, big / 2, Some(big))]),
+            OverallProgress::Percent(49)
+        );
     }
 }

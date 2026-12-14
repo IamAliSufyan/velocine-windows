@@ -189,7 +189,7 @@ pub fn is_released(video: &Video, now_ms: i64) -> bool {
     released_at(video.released.as_deref()).is_none_or(|ms| ms <= now_ms)
 }
 
-fn released_at(raw: Option<&str>) -> Option<i64> {
+pub(crate) fn released_at(raw: Option<&str>) -> Option<i64> {
     let t = raw?.trim();
     if t.is_empty() {
         return None;

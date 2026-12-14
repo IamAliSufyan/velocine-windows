@@ -142,6 +142,20 @@ export interface SkipSegment {
 
 export const skipTimes = (videoId: string) => invoke<SkipSegment[]>('skip_times', { videoId });
 
+/** A new episode or film of the library, with its release time. */
+export interface Release {
+  title: Title;
+  videoId: string;
+  episodeName: string | null;
+  season: number;
+  episode: number;
+  image: string | null;
+  at: number;
+}
+
+export const calendar = () => invoke<Release[]>('calendar');
+export const checkNewEpisodes = () => invoke<void>('check_new_episodes');
+
 export interface Chapter {
   title: string;
   time: number;

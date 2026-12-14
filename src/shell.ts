@@ -1,7 +1,7 @@
 /** The pages, their history and the themes: plain functions, tested in shell.test.ts. */
 
 export type Page =
-  | { name: 'home' | 'discover' | 'library' | 'downloads' | 'settings' | 'signin' }
+  | { name: 'home' | 'discover' | 'library' | 'downloads' | 'calendar' | 'settings' | 'signin' }
   | { name: 'search'; query: string }
   | { name: 'title'; type: string; id: string; title: string; videoId?: string | null; autoPlay?: boolean };
 
