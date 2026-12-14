@@ -19,8 +19,14 @@ interface Choice {
 const TYPES: Record<string, string> = { movie: 'Movie', series: 'Series' };
 
 /** Ctrl+K: titles in the library at once, then the addons' answers; ">" lists commands. */
-export function Palette(props: { commands: Command[]; onTitle: (t: api.Title) => void; onClose: () => void }) {
-  const [typed, setTyped] = useState('');
+export function Palette(props: {
+  commands: Command[];
+  initialQuery?: string;
+  onTitle: (t: api.Title) => void;
+  onSearch: (query: string) => void;
+  onClose: () => void;
+}) {
+  const [typed, setTyped] = useState(props.initialQuery ?? '');
   const [library, setLibrary] = useState<api.Title[]>([]);
   const [found, setFound] = useState<api.Title[]>([]);
   const [recent, setRecent] = useState<string[]>([]);
@@ -78,8 +84,18 @@ export function Palette(props: { commands: Command[]; onTitle: (t: api.Title) =>
     return [
       ...library.slice(0, 4).map((t) => choose('In your library', t)),
       ...found.filter((t) => !mine.has(t.type + t.id)).slice(0, 8).map((t) => choose('From your addons', t)),
+      {
+        group: 'Full search',
+        key: `search-all:${query}`,
+        text: `See all results for "${query}"`,
+        run: () => {
+          void api.addRecentSearch(query).catch(() => {});
+          props.onClose();
+          props.onSearch(query);
+        },
+      },
     ];
-  }, [typed, library, found, recent, props.commands]);
+  }, [typed, library, found, recent, props.commands, props.onSearch]);
 
   const chosen = Math.min(at, choices.length - 1);
   useEffect(() => {

@@ -18,6 +18,9 @@ describe('history', () => {
     const one = open(h, { name: 'title', type: 'movie', id: 'tt0013442', title: 'Nosferatu' });
     expect(open(one, { name: 'title', type: 'movie', id: 'tt0013442', title: 'Nosferatu' })).toBe(one);
     expect(open(one, { name: 'title', type: 'movie', id: 'tt0000001', title: 'Carmencita' }).at).toBe(2);
+    const s = open(h, { name: 'search', query: 'nosferatu' });
+    expect(open(s, { name: 'search', query: 'nosferatu' })).toBe(s);
+    expect(open(s, { name: 'search', query: 'metropolis' }).at).toBe(2);
   });
 
   it('stays put at either end', () => {

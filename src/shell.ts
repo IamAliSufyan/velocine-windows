@@ -2,7 +2,8 @@
 
 export type Page =
   | { name: 'home' | 'discover' | 'library' | 'downloads' | 'settings' | 'signin' }
-  | { name: 'title'; type: string; id: string; title: string };
+  | { name: 'search'; query: string }
+  | { name: 'title'; type: string; id: string; title: string; videoId?: string | null; autoPlay?: boolean };
 
 export interface History {
   pages: Page[];
@@ -27,7 +28,14 @@ export function move(h: History, step: 1 | -1): History {
 }
 
 function samePage(a: Page, b: Page) {
-  return a.name === b.name && (a.name !== 'title' || (b.name === 'title' && a.id === b.id && a.type === b.type));
+  if (a.name !== b.name) return false;
+  if (a.name === 'title' && b.name === 'title') {
+    return a.id === b.id && a.type === b.type && (a.videoId ?? null) === (b.videoId ?? null);
+  }
+  if (a.name === 'search' && b.name === 'search') {
+    return a.query === b.query;
+  }
+  return true;
 }
 
 export interface Theme {

@@ -7,10 +7,12 @@ const LOCAL_SERVER = 'http://127.0.0.1:11470/';
 export function Settings(props: {
   signedIn: boolean;
   theme: string;
+  heroOn: boolean;
   version: string;
   server: string | undefined;
   online: boolean | null;
   onTheme: (id: string) => void;
+  onHero: (on: boolean) => void;
   onServer: (address: string) => void;
   onSignIn: () => void;
   onSignedOut: () => void;
@@ -60,6 +62,26 @@ export function Settings(props: {
               <i style={{ background: t.accent }} />{t.name}
             </button>
           ))}
+        </div>
+      </section>
+
+      <section>
+        <h2>Home</h2>
+        <div class="card">
+          <div class="row">
+            <div>
+              <strong>Featured banner</strong>
+              <p class="note">Show the rotating spotlight banner at the top of Home.</p>
+            </div>
+            <button
+              type="button"
+              class={`button ${props.heroOn ? 'primary' : ''}`}
+              aria-pressed={props.heroOn}
+              onClick={() => props.onHero(!props.heroOn)}
+            >
+              {props.heroOn ? 'On' : 'Off'}
+            </button>
+          </div>
         </div>
       </section>
 

@@ -3,13 +3,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ArrowLeft, Maximize, Minimize, Pause, Play, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
+import { friendlyError } from './pages';
 import { clock } from './shell';
 
 const REST_AFTER = 2500;
 const SKIP = 10;
 
 /** The controls over the video. The video itself is a native window under this page. */
-export function Player(props: { name: string; onClose: () => void }) {
+export function Player(props: { name: string; startPlay?: () => Promise<void>; onClose: () => void }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [paused, setPaused] = useState(false);
@@ -51,10 +52,11 @@ export function Player(props: { name: string; onClose: () => void }) {
       else if (e.kind === 'duration') setDuration(e.value);
       else if (e.kind === 'volume') setVolume(e.value);
       else if (e.kind === 'ended') props.onClose();
-      else if (e.kind === 'failed') setError(e.value);
+      else if (e.kind === 'failed') setError(friendlyError(e.value, 'Choose another source or try again later.'));
     });
     // Asked to play only once the events are being listened to.
-    stop.then(() => (closed ? undefined : api.playFile())).catch((e) => setError(String(e)));
+    const begin = props.startPlay ?? api.playFile;
+    stop.then(() => (closed ? undefined : begin())).catch((e) => setError(friendlyError(e, 'Choose another source or try again later.')));
     wake();
     return () => {
       closed = true;

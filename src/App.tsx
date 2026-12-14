@@ -1,23 +1,42 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
-  ArrowLeft, ArrowRight, Compass, Copy, Download, House, Library, Minus, PanelLeftClose, PanelLeftOpen, Search, Settings as Cog,
-  Square, X,
+  ArrowLeft,
+  ArrowRight,
+  Compass,
+  Copy,
+  Download,
+  House,
+  Library as LibraryIcon,
+  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Settings as Cog,
+  Square,
+  X,
 } from 'lucide-preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as api from './api';
+import type { LibraryActions } from './Card';
+import { Discover } from './Discover';
+import { Home } from './Home';
+import { Library } from './Library';
+import { friendlyError } from './pages';
 import { type Command, Palette } from './Palette';
 import { Player } from './Player';
+import { SearchPage } from './SearchPage';
 import { Settings } from './Settings';
 import { canGoBack, canGoForward, current, move, newHistory, open, type Page, THEMES, themeById } from './shell';
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
+import { toast, ToastHost } from './Toast';
 
 const TABS = [
-  { name: 'home', label: 'Home', icon: House, soon: 'Continue watching and your addons’ rows are not built yet.' },
-  { name: 'discover', label: 'Discover', icon: Compass, soon: 'Browsing your addons’ catalogs is not built yet.' },
-  { name: 'library', label: 'Library', icon: Library, soon: 'Your library is not shown here yet, but search finds its titles.' },
-  { name: 'downloads', label: 'Downloads', icon: Download, soon: 'Downloads are not built yet.' },
+  { name: 'home', label: 'Home', icon: House },
+  { name: 'discover', label: 'Discover', icon: Compass },
+  { name: 'library', label: 'Library', icon: LibraryIcon },
+  { name: 'downloads', label: 'Downloads', icon: Download },
 ] as const;
 
 /** Browser shortcuts that make no sense in an app: reload, print, find, zoom and so on. */
@@ -25,39 +44,103 @@ const BROWSER_KEYS = /^(F3|F5|F7|ctrl\+[frpgjuos+=\-0])$/i;
 
 const win = getCurrentWindow();
 
+interface Playback {
+  key: string;
+  name: string;
+  startPlay: () => Promise<void>;
+}
+
 export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }) {
   const [signedIn, setSignedIn] = useState(start.signedIn);
+  const [prefs, setPrefs] = useState<Record<string, string>>(() => ({ ...start.prefs }));
   const [history, setHistory] = useState(() =>
     newHistory({ name: start.signedIn || start.prefs.offline === 'yes' ? 'home' : 'signin' }),
   );
-  const [theme, setTheme] = useState(themeById(start.prefs.theme));
-  const [narrow, setNarrow] = useState(start.prefs.rail === 'narrow');
   const [palette, setPalette] = useState(false);
-  const [playing, setPlaying] = useState(start.file);
+  const [playing, setPlaying] = useState<Playback | null>(() =>
+    start.file ? { key: `file:${start.file}`, name: start.file, startPlay: api.playFile } : null,
+  );
   const [online, setOnline] = useState<boolean | null>(null);
+  const [inLibrary, setInLibrary] = useState<Set<string>>(() => new Set());
+  const [watchedIds, setWatchedIds] = useState<Set<string>>(() => new Set());
+
   const page = current(history);
   const pageElement = useRef<HTMLElement>(null);
+  const scrollMap = useRef<Map<number, number>>(new Map());
+  const historyAtRef = useRef(history.at);
+  historyAtRef.current = history.at;
+  const playSeq = useRef(1);
+  const libSyncSeq = useRef(0);
 
-  const go = useCallback((to: Page) => setHistory((h) => open(h, to)), []);
-  const step = useCallback((by: 1 | -1) => setHistory((h) => move(h, by)), []);
-  const checkServer = useCallback(() => void api.serverOnline().then(setOnline, () => setOnline(false)), []);
+  const theme = themeById(prefs.theme);
+  const narrow = prefs.rail === 'narrow';
 
-  const pickTheme = useCallback((id: string) => {
-    setTheme(themeById(id));
-    void api.setPref('theme', id);
+  const updatePref = useCallback((key: string, value: string) => {
+    setPrefs((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
+    void api.setPref(key, value).catch(() => {});
   }, []);
-  const toggleRail = useCallback(() => {
-    setNarrow((n) => {
-      void api.setPref('rail', n ? 'wide' : 'narrow');
-      return !n;
+
+  const refreshLibrary = useCallback(() => {
+    const seq = ++libSyncSeq.current;
+    if (!signedIn) {
+      setInLibrary(new Set());
+      setWatchedIds(new Set());
+      return;
+    }
+    api.libraryItems().then(
+      (items) => {
+        if (libSyncSeq.current !== seq) return;
+        const inLib = new Set<string>();
+        const watched = new Set<string>();
+        for (const item of items) {
+          inLib.add(item.id);
+          if (item.watched) watched.add(item.id);
+        }
+        setInLibrary(inLib);
+        setWatchedIds(watched);
+      },
+      () => {},
+    );
+  }, [signedIn]);
+
+  useEffect(() => {
+    refreshLibrary();
+  }, [refreshLibrary]);
+
+  const go = useCallback((to: Page) => {
+    if (pageElement.current) {
+      scrollMap.current.set(historyAtRef.current, pageElement.current.scrollTop);
+    }
+    setHistory((h) => {
+      const next = open(h, to);
+      if (next !== h) {
+        for (const idx of scrollMap.current.keys()) {
+          if (idx >= next.at) scrollMap.current.delete(idx);
+        }
+      }
+      return next;
     });
   }, []);
+
+  const step = useCallback((by: 1 | -1) => {
+    if (pageElement.current) {
+      scrollMap.current.set(historyAtRef.current, pageElement.current.scrollTop);
+    }
+    setHistory((h) => move(h, by));
+  }, []);
+
+  const checkServer = useCallback(() => void api.serverOnline().then(setOnline, () => setOnline(false)), []);
+
+  const pickTheme = useCallback((id: string) => updatePref('theme', id), [updatePref]);
+  const toggleRail = useCallback(() => updatePref('rail', narrow ? 'wide' : 'narrow'), [narrow, updatePref]);
+
   // The account is part of the history's pages, so a change starts a new one.
   const accountChanged = useCallback((isIn: boolean) => {
     setSignedIn(isIn);
+    scrollMap.current.clear();
     setHistory(newHistory({ name: isIn ? 'home' : 'signin' }));
-    void api.setPref('offline', 'no');
-  }, []);
+    updatePref('offline', 'no');
+  }, [updatePref]);
 
   useEffect(() => {
     const style = document.documentElement.style;
@@ -73,20 +156,67 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     const file = listen<string>('open-file', (e) => {
       // A second file replaces the one that plays: close first, then open on the next turn.
       setPlaying(null);
-      setTimeout(() => setPlaying(e.payload));
+      const key = `file:${++playSeq.current}:${e.payload}`;
+      setTimeout(() => setPlaying({ key, name: e.payload, startPlay: api.playFile }));
     });
     return () => void Promise.all([focus, file]).then((stops) => stops.forEach((s) => s()));
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const lower = e.key.toLowerCase();
       const name = (e.ctrlKey ? 'ctrl+' : '') + e.key;
-      if (name.toLowerCase() === 'ctrl+k') setPalette((p) => !p && !playing);
-      else if (name === 'ctrl+,') go({ name: 'settings' });
-      else if (e.altKey && e.key === 'ArrowLeft') step(-1);
-      else if (e.altKey && e.key === 'ArrowRight') step(1);
-      else if (!BROWSER_KEYS.test(name)) return;
-      e.preventDefault();
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (lower === 'k') {
+          setPalette((p) => !p && !playing);
+          e.preventDefault();
+          return;
+        }
+        if (e.key === ',') {
+          go({ name: 'settings' });
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '1') {
+          go({ name: 'home' });
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '2') {
+          go({ name: 'discover' });
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '3') {
+          go({ name: 'library' });
+          e.preventDefault();
+          return;
+        }
+        if (e.key === '4') {
+          go({ name: 'downloads' });
+          e.preventDefault();
+          return;
+        }
+      }
+      if (e.altKey && e.key === 'ArrowLeft') {
+        step(-1);
+        e.preventDefault();
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowRight') {
+        step(1);
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Escape' && !playing && !palette) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && (page.name === 'title' || page.name === 'search') && canGoBack(history)) {
+          step(-1);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (BROWSER_KEYS.test(name)) e.preventDefault();
     };
     const onMouse = (e: MouseEvent) => {
       if (e.button !== 3 && e.button !== 4) return;
@@ -103,39 +233,185 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       removeEventListener('mouseup', onMouse);
       removeEventListener('contextmenu', onMenu);
     };
-  }, [playing]);
+  }, [playing, palette, page.name, history, go, step]);
 
+  // Restore saved scroll position when navigating Back / Forward, or scroll to top on new pages.
   useEffect(() => {
-    pageElement.current?.scrollTo(0, 0);
-  }, [page]);
+    const el = pageElement.current;
+    if (!el) return;
+    const saved = scrollMap.current.get(history.at) ?? 0;
+    el.scrollTop = saved;
+    if (saved === 0) return;
+
+    let cancelled = false;
+    const onUserScroll = () => {
+      cancelled = true;
+    };
+    el.addEventListener('wheel', onUserScroll, { once: true, passive: true });
+    const raf = requestAnimationFrame(() => {
+      if (!cancelled && pageElement.current) pageElement.current.scrollTop = saved;
+    });
+    const retry = window.setTimeout(() => {
+      if (!cancelled && pageElement.current) pageElement.current.scrollTop = saved;
+    }, 120);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(retry);
+      el.removeEventListener('wheel', onUserScroll);
+    };
+  }, [history.at, page]);
+
+  const openTitle = useCallback(
+    (t: api.Title, opts?: { videoId?: string | null; autoPlay?: boolean }) => {
+      go({
+        name: 'title',
+        type: t.type,
+        id: t.id,
+        title: t.name,
+        videoId: opts?.videoId ?? null,
+        autoPlay: opts?.autoPlay,
+      });
+    },
+    [go],
+  );
+
+  const openSearch = useCallback(
+    (query: string) => {
+      const clean = query.trim();
+      if (clean) go({ name: 'search', query: clean });
+    },
+    [go],
+  );
+
+  const playSource = useCallback(
+    (title: api.Title, videoId: string, displayName: string, source: api.StreamItem, fromStart = false) => {
+      const key = `source:${++playSeq.current}:${videoId}`;
+      setPlaying({
+        key,
+        name: displayName,
+        startPlay: () => api.playSource(title, videoId, displayName, source, fromStart),
+      });
+    },
+    [],
+  );
+
+  const playLocal = useCallback((entry: api.LocalEntry) => {
+    const key = `local:${++playSeq.current}:${entry.path}`;
+    const displayName = entry.title?.name || entry.name;
+    setPlaying({
+      key,
+      name: displayName,
+      startPlay: () => api.playLocal(entry.path),
+    });
+  }, []);
+
+  const lib = useMemo<LibraryActions>(
+    () => ({
+      signedIn,
+      inLibrary,
+      watchedIds,
+      onSignIn: () => go({ name: 'signin' }),
+      toggleLibrary: (title: api.Title) => {
+        if (!signedIn) {
+          toast('Sign in to save titles to your library.');
+          return;
+        }
+        const next = !inLibrary.has(title.id);
+        setInLibrary((prev) => {
+          const copy = new Set(prev);
+          if (next) copy.add(title.id);
+          else copy.delete(title.id);
+          return copy;
+        });
+        void api.editLibrary([title], { kind: 'added', value: next }).then(
+          () => {
+            toast(next ? `Added "${title.name}" to your library` : `Removed "${title.name}" from your library`);
+            refreshLibrary();
+          },
+          (err) => {
+            toast(friendlyError(err, 'Try again in a moment.'));
+            refreshLibrary();
+          },
+        );
+      },
+      toggleWatched: (title: api.Title) => {
+        if (!signedIn) {
+          toast('Sign in to mark titles watched.');
+          return;
+        }
+        const next = !watchedIds.has(title.id);
+        setWatchedIds((prev) => {
+          const copy = new Set(prev);
+          if (next) copy.add(title.id);
+          else copy.delete(title.id);
+          return copy;
+        });
+        void api.editLibrary([title], { kind: 'watched', value: next }).then(
+          () => {
+            toast(next ? `Marked "${title.name}" watched` : `Marked "${title.name}" unwatched`);
+            refreshLibrary();
+          },
+          (err) => {
+            toast(friendlyError(err, 'Try again in a moment.'));
+            refreshLibrary();
+          },
+        );
+      },
+    }),
+    [signedIn, inLibrary, watchedIds, go, refreshLibrary],
+  );
 
   const commands = useMemo<Command[]>(
     () => [
       ...TABS.map((t) => ({ name: `Go to ${t.label}`, run: () => go({ name: t.name }) })),
       { name: 'Open Settings', run: () => go({ name: 'settings' }) },
       { name: narrow ? 'Expand the side bar' : 'Collapse the side bar', run: toggleRail },
+      {
+        name: prefs.hero === 'off' ? 'Show Home featured banner' : 'Hide Home featured banner',
+        run: () => updatePref('hero', prefs.hero === 'off' ? 'on' : 'off'),
+      },
       ...THEMES.map((t) => ({ name: `Theme: ${t.name}`, run: () => pickTheme(t.id) })),
       signedIn
         ? { name: 'Sign out', run: () => void api.signOut().then(() => accountChanged(false)) }
         : { name: 'Sign in', run: () => go({ name: 'signin' }) },
       { name: 'Close Velocine', run: () => void win.close() },
     ],
-    [narrow, signedIn],
+    [narrow, signedIn, prefs.hero, go, toggleRail, pickTheme, accountChanged, updatePref],
   );
 
   // The video is under the page, so nothing of the app may cover it.
-  if (playing) return <Player key={playing} name={playing} onClose={() => setPlaying(null)} />;
+  if (playing) {
+    return (
+      <Player
+        key={playing.key}
+        name={playing.name}
+        startPlay={playing.startPlay}
+        onClose={() => {
+          setPlaying(null);
+          refreshLibrary();
+        }}
+      />
+    );
+  }
 
-  const tab = TABS.find((t) => t.name === page.name);
   return (
     <div class={`app ${narrow ? 'narrow' : ''} ${!backdrop || theme.id === 'oled' ? 'solid' : ''}`}>
       <header class="topbar" data-tauri-drag-region>
-        <button class="icon-button" title="Back (Alt+←)" aria-label="Back" disabled={!canGoBack(history)} onClick={() => step(-1)}><ArrowLeft size={18} /></button>
-        <button class="icon-button" title="Forward (Alt+→)" aria-label="Forward" disabled={!canGoForward(history)} onClick={() => step(1)}><ArrowRight size={18} /></button>
+        <button class="icon-button" title="Back (Alt+Left)" aria-label="Back" disabled={!canGoBack(history)} onClick={() => step(-1)}>
+          <ArrowLeft size={18} />
+        </button>
+        <button class="icon-button" title="Forward (Alt+Right)" aria-label="Forward" disabled={!canGoForward(history)} onClick={() => step(1)}>
+          <ArrowRight size={18} />
+        </button>
         <div class="middle" data-tauri-drag-region>
-          <button class="search-box" onClick={() => setPalette(true)}>
+          <button
+            class={`search-box ${page.name === 'search' ? 'has-query' : ''}`}
+            onClick={() => setPalette(true)}
+            aria-label="Search titles or open command palette"
+          >
             <Search size={16} />
-            <span>Search titles or type a command</span>
+            <span>{page.name === 'search' ? page.query : 'Search titles or type a command'}</span>
             <kbd>Ctrl K</kbd>
           </button>
         </div>
@@ -147,53 +423,132 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       </header>
 
       <nav class="rail" aria-label="Pages">
-        {TABS.map((t) => (
-          <button key={t.name} title={narrow ? t.label : undefined} aria-label={t.label} aria-current={page.name === t.name ? 'page' : undefined} onClick={() => go({ name: t.name })}>
-            <t.icon size={18} /><span>{t.label}</span>
+        {TABS.map((t, idx) => (
+          <button
+            key={t.name}
+            title={narrow ? `${t.label} (Ctrl+${idx + 1})` : undefined}
+            aria-label={t.label}
+            aria-current={page.name === t.name ? 'page' : undefined}
+            onClick={() => go({ name: t.name })}
+          >
+            <t.icon size={18} />
+            <span>{t.label}</span>
           </button>
         ))}
         <div class="space" data-tauri-drag-region />
-        <button title={narrow ? 'Settings' : undefined} aria-label="Settings" aria-current={page.name === 'settings' ? 'page' : undefined} onClick={() => go({ name: 'settings' })}>
-          <Cog size={18} /><span>Settings</span>
+        <button
+          title={narrow ? 'Settings (Ctrl+,)' : undefined}
+          aria-label="Settings"
+          aria-current={page.name === 'settings' ? 'page' : undefined}
+          onClick={() => go({ name: 'settings' })}
+        >
+          <Cog size={18} />
+          <span>Settings</span>
         </button>
-        <button title={narrow ? 'Expand' : undefined} aria-label={narrow ? 'Expand the side bar' : 'Collapse the side bar'} onClick={toggleRail}>
-          {narrow ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}<span>Collapse</span>
+        <button
+          title={narrow ? 'Expand' : undefined}
+          aria-label={narrow ? 'Expand the side bar' : 'Collapse the side bar'}
+          onClick={toggleRail}
+        >
+          {narrow ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          <span>Collapse</span>
         </button>
       </nav>
 
-      <main class="page" ref={pageElement} tabIndex={-1}>
-        {tab && (
+      <main
+        class="page"
+        ref={pageElement}
+        tabIndex={-1}
+        onScroll={(e) => scrollMap.current.set(history.at, e.currentTarget.scrollTop)}
+      >
+        {page.name === 'home' && (
+          <Home lib={lib} prefs={prefs} onPref={updatePref} onOpenTitle={openTitle} />
+        )}
+        {page.name === 'discover' && (
+          <Discover lib={lib} prefs={prefs} onPref={updatePref} onOpenTitle={openTitle} />
+        )}
+        {page.name === 'library' && (
+          <Library
+            lib={lib}
+            onLibraryChanged={refreshLibrary}
+            onOpenTitle={(t) => openTitle(t)}
+            onPlayLocal={playLocal}
+          />
+        )}
+        {page.name === 'downloads' && (
           <div class="empty">
-            <h1>{tab.label}</h1>
-            <p>{tab.soon}</p>
-            <button class="button" onClick={() => setPalette(true)}><Search size={16} /> Search titles</button>
+            <h1>Downloads</h1>
+            <p>Offline downloads are not available yet. Local video folders are available in Library.</p>
+            <button class="button" onClick={() => go({ name: 'library' })}>
+              Open Library
+            </button>
           </div>
         )}
-        {page.name === 'title' && <TitlePage key={page.type + page.id} type={page.type} id={page.id} name={page.title} />}
+        {page.name === 'search' && (
+          <SearchPage
+            query={page.query}
+            lib={lib}
+            onQueryChange={openSearch}
+            onOpenTitle={(t) => openTitle(t)}
+          />
+        )}
+        {page.name === 'title' && (
+          <TitlePage
+            key={`${page.type}:${page.id}:${page.videoId ?? ''}`}
+            type={page.type}
+            id={page.id}
+            name={page.title}
+            initialVideoId={page.videoId}
+            autoPlay={page.autoPlay}
+            lib={lib}
+            onLibraryChanged={refreshLibrary}
+            onOpenTitle={(t) => openTitle(t)}
+            onSearch={openSearch}
+            onPlaySource={playSource}
+          />
+        )}
         {page.name === 'signin' && (
           <SignIn
             onSignedIn={() => accountChanged(true)}
             onOffline={() => {
-              void api.setPref('offline', 'yes');
+              updatePref('offline', 'yes');
+              scrollMap.current.clear();
               setHistory(newHistory({ name: 'home' }));
             }}
           />
         )}
         {page.name === 'settings' && (
           <Settings
-            signedIn={signedIn} theme={theme.id} version={start.version} server={start.prefs.server} online={online}
-            onTheme={pickTheme} onServer={(a) => { start.prefs.server = a; setOnline(null); checkServer(); }}
-            onSignIn={() => go({ name: 'signin' })} onSignedOut={() => accountChanged(false)}
+            signedIn={signedIn}
+            theme={theme.id}
+            heroOn={prefs.hero !== 'off'}
+            version={start.version}
+            server={prefs.server}
+            online={online}
+            onTheme={pickTheme}
+            onHero={(on) => updatePref('hero', on ? 'on' : 'off')}
+            onServer={(a) => {
+              updatePref('server', a);
+              setOnline(null);
+              checkServer();
+            }}
+            onSignIn={() => go({ name: 'signin' })}
+            onSignedOut={() => accountChanged(false)}
           />
         )}
       </main>
 
       {palette && (
         <Palette
-          commands={commands} onClose={() => setPalette(false)}
-          onTitle={(t) => go({ name: 'title', type: t.type, id: t.id, title: t.name })}
+          commands={commands}
+          initialQuery={page.name === 'search' ? page.query : undefined}
+          onClose={() => setPalette(false)}
+          onTitle={(t) => openTitle(t)}
+          onSearch={openSearch}
         />
       )}
+
+      <ToastHost />
     </div>
   );
 }
