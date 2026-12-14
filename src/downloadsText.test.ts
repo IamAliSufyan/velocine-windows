@@ -5,6 +5,7 @@ import {
   bulkButtonAction,
   CLOSE_BUTTON_OPTIONS,
   doneDownloadsByVideo,
+  downloadedPosterItems,
   findDoneDownloadForVideo,
   findSourceDownload,
   formatBadgeCount,
@@ -534,6 +535,17 @@ function makeVideo(season: number, episode: number, title: string | null = null)
 }
 
 describe('title page source and episode download helpers', () => {
+  it('builds poster entries from finished downloads, one per title', () => {
+    const cards = downloadedPosterItems([
+      makeItem({ id: 'old', state: 'done', title: movieTitle, addedAt: 10 }),
+      makeItem({ id: 'new', state: 'done', title: movieTitle, addedAt: 20 }),
+      makeItem({ id: 'episode', state: 'done', title: seriesTitle, videoId: 'tt9900001:1:2', addedAt: 15 }),
+      makeItem({ id: 'running', state: 'running', title: otherSeriesTitle, addedAt: 30 }),
+    ]);
+    expect(cards.map(({ item }) => item.id)).toEqual(['new', 'episode']);
+    expect(downloadedPosterItems([])).toEqual([]);
+  });
+
   it('matches exact sources by URL, infoHash + fileIdx, or fallback text', () => {
     const u1 = makeStream({ url: 'https://example.invalid/a.mkv' });
     const u2 = makeStream({ url: 'https://example.invalid/b.mkv' });

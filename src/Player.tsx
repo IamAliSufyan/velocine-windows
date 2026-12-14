@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowLeft,
   AudioLines,
+  Download,
   Layers,
   ListVideo,
   Maximize,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
+import type { DownloadsStore } from './Downloads';
 import { friendlyError } from './pages';
 import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
@@ -50,6 +52,7 @@ import {
 } from './playerHelpers';
 import { AudioPanel, PlaybackPanel, PlayerPanel, StatsCard, SubtitlesPanel } from './PlayerPanels';
 import { clock } from './shell';
+import { toast } from './Toast';
 
 const REST_AFTER = 2500;
 const FEEDBACK_MS = 900;
@@ -118,6 +121,7 @@ export function Player(props: {
     source: api.StreamItem,
     opts?: { startMs?: number },
   ) => void;
+  downloads: DownloadsStore;
   onClose: () => void;
 }) {
   const playKey = props.playKey ?? props.name;
@@ -173,6 +177,7 @@ export function Player(props: {
   const detailTitleKeyRef = useRef('');
   const detailSeqRef = useRef(0);
   const prevLookupSeqRef = useRef(0);
+  const addingDownloadRef = useRef(false);
 
   // Hover picture state: 120 ms rest, one request at a time, newest wins, 10 s buckets.
   const hoverCacheRef = useRef<Map<number, string>>(new Map());
@@ -565,6 +570,36 @@ export function Player(props: {
     });
   }
 
+  async function addCurrentDownload() {
+    const current = whatRef.current;
+    if (!current || addingDownloadRef.current) return;
+    addingDownloadRef.current = true;
+    try {
+      let video: api.Video | null = null;
+      if (current.title.type === 'series') {
+        let currentDetail = detailRef.current;
+        if (!currentDetail || currentDetail.id !== current.title.id) {
+          try {
+            currentDetail = await api.getTitle(current.title.type, current.title.id);
+          } catch (err) {
+            toast(friendlyError(err, 'Try again in a moment.'));
+            return;
+          }
+        }
+        video = currentDetail.videos.find((entry) => entry.id === current.videoId) ?? null;
+        if (!video) {
+          toast('This episode could not be found. Try again in a moment.');
+          return;
+        }
+      }
+      const result = await props.downloads.add(current.title, video, current.source);
+      if (result === 'added') showFeedback('Added to Downloads');
+      else if (result === 'existing') showFeedback('Already in Downloads');
+    } finally {
+      addingDownloadRef.current = false;
+    }
+  }
+
   useEffect(() => {
     if (keepShown) {
       clearTimeout(restTimer.current);
@@ -860,6 +895,14 @@ export function Player(props: {
         return;
       }
 
+      if (k === 'd' && props.what) {
+        e.preventDefault();
+        e.stopPropagation();
+        wake();
+        void addCurrentDownload();
+        return;
+      }
+
       if (mini) {
         if (k === ' ') {
           e.preventDefault();
@@ -1044,6 +1087,7 @@ export function Player(props: {
     props.what,
     isSeries,
     upNext,
+    props.downloads,
   ]);
 
   if (error) {
@@ -1410,6 +1454,17 @@ export function Player(props: {
                 onClick={() => toggleDrawer('episodes', false)}
               >
                 <ListVideo size={20} />
+              </button>
+            )}
+            {props.what && (
+              <button
+                type="button"
+                class="icon-button"
+                title="Download (D)"
+                aria-label="Download (D)"
+                onClick={() => void addCurrentDownload()}
+              >
+                <Download size={20} />
               </button>
             )}
             {props.what && (
