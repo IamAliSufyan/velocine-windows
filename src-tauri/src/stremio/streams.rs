@@ -78,6 +78,14 @@ pub struct Subtitle {
 }
 
 impl StreamItem {
+    /// The same file from the same place, as `isSameDownloadSource` on the page sees it.
+    pub fn is_same_source(&self, other: &Self) -> bool {
+        match (&self.info_hash, &other.info_hash) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b) && self.file_idx == other.file_idx,
+            _ => self.url.is_some() && self.url == other.url,
+        }
+    }
+
     pub fn parse(obj: &Value, addon_name: &str) -> Self {
         let info_hash = str_field(obj, "infoHash").map(|s| s.to_ascii_lowercase());
         let hints = obj.get("behaviorHints").filter(|v| v.is_object());

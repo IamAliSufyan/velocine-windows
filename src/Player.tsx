@@ -23,6 +23,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import * as api from './api';
 import type { DownloadsStore } from './Downloads';
+import { findDoneDownloadForVideo } from './downloadsText';
 import { friendlyError } from './pages';
 import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
@@ -121,7 +122,7 @@ export function Player(props: {
     videoId: string,
     name: string,
     source: api.StreamItem,
-    opts?: { startMs?: number },
+    opts?: { startMs?: number; onlySource?: boolean },
   ) => void;
   downloads: DownloadsStore;
   onClose: () => void;
@@ -153,6 +154,7 @@ export function Player(props: {
   const [stats, setStats] = useState<api.PlayerStats | null>(null);
   const [showRemaining, setShowRemaining] = useState(readTimeLeftPref);
   const [feedback, setFeedback] = useState('');
+  const [skipped, setSkipped] = useState(0);
   const [hoverSeek, setHoverSeek] = useState<HoverSeek | null>(null);
   const [hoverImg, setHoverImg] = useState<string | null>(null);
 
@@ -174,6 +176,7 @@ export function Player(props: {
   const lastVolume = useRef(100);
   const restTimer = useRef(0);
   const feedbackTimer = useRef(0);
+  const skippedTimer = useRef(0);
   const addonLoadedRef = useRef(false);
   const upNextAskedRef = useRef(false);
   const listenerReadyRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -249,6 +252,24 @@ export function Player(props: {
     if (!keepShownRef.current) {
       restTimer.current = window.setTimeout(() => setResting(true), REST_AFTER);
     }
+  }
+
+  /** The source of an episode's finished download: it plays without asking the addons first. */
+  function downloadedSource(videoId: string): api.StreamItem | null {
+    const currentWhat = whatRef.current;
+    return currentWhat
+      ? (findDoneDownloadForVideo(props.downloads.items, currentWhat.title.id, videoId)?.source ?? null)
+      : null;
+  }
+  const downloadedSourceRef = useRef(downloadedSource);
+  downloadedSourceRef.current = downloadedSource;
+
+  /** Skips and says by how much; quick presses the same way add up. */
+  function skip(seconds: number) {
+    void api.seekBy(seconds);
+    clearTimeout(skippedTimer.current);
+    skippedTimer.current = window.setTimeout(() => setSkipped(0), FEEDBACK_MS);
+    setSkipped((sum) => (Math.sign(sum) === Math.sign(seconds) ? sum + seconds : seconds));
   }
 
   function showFeedback(text: string) {
@@ -484,6 +505,13 @@ export function Player(props: {
     }
     const prevEp = episodeBefore(d.videos, currentWhat.videoId);
     if (!prevEp) return;
+    const downloaded = downloadedSource(prevEp.id);
+    if (downloaded) {
+      setPanel(null);
+      setDrawer(null);
+      onPlay(currentWhat.title, prevEp.id, formatEpisodeDisplayName(currentWhat.title.name, prevEp), downloaded);
+      return;
+    }
 
     let latestItems: api.StreamItem[] = [];
     api
@@ -651,7 +679,8 @@ export function Player(props: {
           const reqKey = playKeyRef.current;
           void api.upNext().then(
             (next) => {
-              if (playKeyRef.current === reqKey) setUpNext(next);
+              if (playKeyRef.current !== reqKey) return;
+              setUpNext(next && { ...next, source: next.source ?? downloadedSourceRef.current(next.video.id) });
             },
             () => {},
           );
@@ -690,6 +719,7 @@ export function Player(props: {
     return () => {
       clearTimeout(restTimer.current);
       clearTimeout(feedbackTimer.current);
+      clearTimeout(skippedTimer.current);
       clearTimeout(hoverTimerRef.current);
       prevLookupSeqRef.current += 1;
       void stop.then((s) => s());
@@ -1026,14 +1056,12 @@ export function Player(props: {
         e.preventDefault();
         e.stopPropagation();
         wake();
-        void api.seekBy(-skipStep);
-        showFeedback(`-${skipStep} s`);
+        skip(-skipStep);
       } else if (k === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();
         wake();
-        void api.seekBy(skipStep);
-        showFeedback(`+${skipStep} s`);
+        skip(skipStep);
       } else if (k === 'ArrowUp') {
         e.preventDefault();
         e.stopPropagation();
@@ -1183,6 +1211,13 @@ export function Player(props: {
         {feedback}
       </div>
 
+      {skipped !== 0 && (
+        <div class={`skip-note ${skipped < 0 ? 'back' : 'forward'}`} role="status">
+          {skipped < 0 ? <RotateCcw size={40} /> : <RotateCw size={40} />}
+          <span>{`${skipped < 0 ? '−' : '+'}${Math.abs(skipped)} seconds`}</span>
+        </div>
+      )}
+
       {showStats && <StatsCard stats={stats} onClose={() => setShowStats(false)} />}
 
       <div
@@ -1292,7 +1327,7 @@ export function Player(props: {
               props.onPlay(currentWhat.title, videoId, displayName, source);
             } else {
               const startMs = Math.max(0, Math.floor(timeRef.current * 1000));
-              props.onPlay(currentWhat.title, videoId, props.name, source, { startMs });
+              props.onPlay(currentWhat.title, videoId, props.name, source, { startMs, onlySource: true });
             }
           }}
         />
@@ -1307,6 +1342,7 @@ export function Player(props: {
           detailLoading={detailLoading}
           detailError={detailError}
           watchedIds={watchedIds}
+          downloadedSource={downloadedSource}
           animate={!drawer.byKey}
           drawerRef={drawerRef}
           onRetry={loadSeriesDetail}
@@ -1406,7 +1442,7 @@ export function Player(props: {
               class="icon-button"
               title={`Back ${skipStep} seconds (Left)`}
               aria-label={`Back ${skipStep} seconds`}
-              onClick={() => void api.seekBy(-skipStep)}
+              onClick={() => skip(-skipStep)}
             >
               <RotateCcw size={20} />
             </button>
@@ -1415,7 +1451,7 @@ export function Player(props: {
               class="icon-button"
               title={`Forward ${skipStep} seconds (Right)`}
               aria-label={`Forward ${skipStep} seconds`}
-              onClick={() => void api.seekBy(skipStep)}
+              onClick={() => skip(skipStep)}
             >
               <RotateCw size={20} />
             </button>

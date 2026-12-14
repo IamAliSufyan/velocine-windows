@@ -273,6 +273,7 @@ await page.run(`document.querySelectorAll('.episode-hit')[7].click()`);
 await sleep(2000);
 await page.run(`document.querySelector('.source-card:not(.skeleton)').click()`);
 await playing('E8');
+const streams = () => page.run(`window.__TAURI_INTERNALS__.invoke('player_stats').then((s) => !!s?.torrent)`);
 await step('subtitles', async () => {
   await page.key('c', 67);
   await until('the subtitles of the addon', () => page.run(`!!document.querySelector('.player-panel .sub-group')`));
@@ -445,6 +446,46 @@ await step('play the downloaded file', async () => {
   await page.key(...ESC);
   await until('the end of the player', async () => !(await has('.player')));
   expect('a downloaded file plays', true);
+});
+await step('downloaded file from everywhere', async () => {
+  const leave = async () => {
+    await page.key(...ESC);
+    await until('the end of the player', async () => !(await has('.player')));
+  };
+  // A torrent of the episode, never the one that was downloaded.
+  const peer = (episode) => `[...document.querySelectorAll('.sources-panel .dl-source-row .source-card')].find((c) => c.textContent.includes('tt9900001.1.${episode}.') && /Source5(?!\\d)/.test(c.textContent))`;
+  const playPeer = async (episode) => {
+    await page.run(`document.querySelectorAll('.season-tabs button')[0].click()`);
+    await sleep(300);
+    await page.run(`document.querySelectorAll('.episode-hit')[${episode - 1}].click()`);
+    await until('the sources', () => page.run(`!!${peer(episode)}`));
+    await page.run(`${peer(episode)}.click()`);
+  };
+  await openSeries();
+  await playPeer(2);
+  await playing('E2');
+  expect('a source of a downloaded episode plays the file', !(await streams()));
+  await leave();
+  await playPeer(1);
+  await playing('E1');
+  expect('the episode before it comes from the server', await streams());
+  await page.key('e', 69);
+  await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 2`));
+  await page.run(`document.querySelectorAll('.drawer-ep-row')[1].click()`);
+  await playing('E2');
+  expect('the episode list plays the file', !(await streams()));
+  await page.wakeMouse();
+  await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);
+  await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);
+  await until('the skipped seconds', () => page.run(`document.querySelector('.skip-note.forward')?.innerText.includes('+60 seconds')`));
+  picture('34b-skip', '-Video');
+  expect('a skip says how far it went', true);
+  await leave();
+  await page.key('1', 49, CTRL);
+  await page.home();
+  await until('the names under Continue Watching', () => page.run(`(() => { const n = document.querySelector('.cw-card .poster-name'), r = n?.getBoundingClientRect(); return !!r && r.height > 0 && n.contains(document.elementFromPoint(r.x + 5, r.y + 5)); })()`));
+  picture('34c-continue-watching');
+  expect('Continue Watching shows names', true);
 });
 await step('download a season', async () => {
   await slow(true);

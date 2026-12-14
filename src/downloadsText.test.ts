@@ -8,6 +8,7 @@ import {
   downloadedPosterItems,
   findDoneDownloadForVideo,
   findSourceDownload,
+  finishedDownloadFor,
   formatBadgeCount,
   formatBytes,
   formatDownloadedCardMeta,
@@ -640,6 +641,14 @@ describe('title page source and episode download helpers', () => {
     expect(byVideo.get('tt9900001:1:1')?.id).toBe('ep1-new');
     expect(findDoneDownloadForVideo(items, seriesTitle.id, 'tt9900001:1:2')).toBeNull();
     expect(findDoneDownloadForVideo(items, movieTitle.id, movieTitle.id)?.id).toBe('m1');
+
+    // Started from any source it is the newest file, or the file of that very source.
+    const other = makeStream({ url: 'https://example.invalid/other.mkv' });
+    const finished = (source: StreamItem, only: boolean) =>
+      finishedDownloadFor(items, seriesTitle.id, 'tt9900001:1:1', source, only)?.id;
+    expect(finished(other, false)).toBe('ep1-new');
+    expect(finished(other, true)).toBeUndefined();
+    expect(finished(items.find((i) => i.id === 'ep1-new')!.source, true)).toBe('ep1-new');
 
     expect(formatDownloadedCardMeta(items[1])).toEqual({
       quality: '1080p',

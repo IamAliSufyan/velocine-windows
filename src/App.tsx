@@ -24,6 +24,7 @@ import { CloseDownloadsDialog, Downloads, type DownloadsStore, TopbarDownloadBut
 import {
   applyDownloadProgress,
   findSourceDownload,
+  finishedDownloadFor,
   formatBadgeCount,
   formatDownloadMediaTitle,
   normalizeCloseButtonPref,
@@ -362,14 +363,16 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       displayName: string,
       source: api.StreamItem,
       fromStart = false,
-      opts?: { startMs?: number },
+      opts?: { startMs?: number; onlySource?: boolean },
     ) => {
+      const onlySource = opts?.onlySource ?? false;
+      const local = finishedDownloadFor(downloadItemsRef.current, title.id, videoId, source, onlySource);
       const key = `source:${++playSeq.current}:${videoId}`;
       setPlaying({
         key,
         name: displayName,
-        startPlay: () => api.playSource(title, videoId, displayName, source, fromStart, opts?.startMs),
-        what: { title, videoId, source },
+        startPlay: () => api.playSource(title, videoId, displayName, source, fromStart, opts?.startMs, true, onlySource),
+        what: { title, videoId, source: local?.source ?? source },
       });
     },
     [],

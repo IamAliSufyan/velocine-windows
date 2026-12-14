@@ -243,7 +243,10 @@ export const playSource = (
   fromStart = false,
   startMs?: number | null,
   saveProgress = true,
-) => invoke<void>('play_source', { title, videoId, name, source, fromStart, startMs: startMs ?? null, saveProgress });
+  /** A finished download of another source may not be played instead. */
+  onlySource = false,
+) =>
+  invoke<void>('play_source', { title, videoId, name, source, fromStart, startMs: startMs ?? null, saveProgress, onlySource });
 export const playLocal = (path: string) => invoke<void>('play_local', { path });
 export const closePlayer = () => invoke<void>('close_player');
 export const togglePause = () => invoke<void>('toggle_pause');

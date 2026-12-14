@@ -357,6 +357,23 @@ impl Store {
         .flatten()
     }
 
+    /// The finished download to play for a video, if its file is still there: the one of `source` if there is one,
+    /// else the newest. With `only_source`, no other source's file will do.
+    pub fn finished_download(
+        &self,
+        title_id: &str,
+        video_id: &str,
+        source: &StreamItem,
+        only_source: bool,
+    ) -> Option<DownloadRow> {
+        self.list_downloads()
+            .into_iter()
+            .filter(|r| r.state == DownloadState::Done && r.title.id == title_id && r.video_id == video_id)
+            .filter(|r| !only_source || r.source.is_same_source(source))
+            .filter(|r| Path::new(&r.file_path).is_file())
+            .max_by_key(|r| (r.source.is_same_source(source), r.added_at))
+    }
+
     pub fn update_download_progress(&self, id: &str, done: u64, size: Option<u64>) -> Result<(), String> {
         let conn = self.lock()?;
         conn.execute(
@@ -560,6 +577,50 @@ mod tests {
         assert_eq!(reopened.recent_searches(5), vec!["Carmencita"]);
         assert!(reopened.get_stale("fresh").is_some());
         assert!(reopened.get_stale("expired").is_none());
+    }
+
+    #[test]
+    fn finished_download_is_found_for_any_source_while_its_file_exists() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open_in_memory().expect("open");
+        let source = |name: &str| {
+            StreamItem::parse(&json!({"url": format!("https://cdn.example.com/{name}.mkv")}), "Addon")
+        };
+        let add = |id: &str, video: &str, state: DownloadState, added_at: i64| {
+            let file = dir.path().join(format!("{id}.mkv"));
+            std::fs::write(&file, b"x").expect("file");
+            let row = DownloadRow {
+                id: id.into(),
+                title: MetaItem { id: "tt9900001".into(), kind: "series".into(), ..MetaItem::default() },
+                video_id: video.into(),
+                season: Some(1),
+                episode: Some(1),
+                episode_name: None,
+                source: source(id),
+                file_path: file.to_string_lossy().into_owned(),
+                size: Some(1),
+                done: 1,
+                state,
+                error: None,
+                added_at,
+            };
+            store.insert_download(&row).expect("insert");
+            file
+        };
+        let find = |video: &str, from: &str, only: bool| {
+            store.finished_download("tt9900001", video, &source(from), only).map(|r| r.id)
+        };
+        add("old", "tt9900001:1:1", DownloadState::Done, 10);
+        let new = add("new", "tt9900001:1:1", DownloadState::Done, 20);
+        add("half", "tt9900001:1:2", DownloadState::Paused, 30);
+
+        assert_eq!(find("tt9900001:1:1", "other", false).as_deref(), Some("new"));
+        assert_eq!(find("tt9900001:1:1", "old", false).as_deref(), Some("old"));
+        assert_eq!(find("tt9900001:1:1", "other", true), None);
+        assert_eq!(find("tt9900001:1:1", "old", true).as_deref(), Some("old"));
+        assert_eq!(find("tt9900001:1:2", "half", false), None);
+        std::fs::remove_file(new).expect("remove");
+        assert_eq!(find("tt9900001:1:1", "other", false).as_deref(), Some("old"));
     }
 
     #[test]

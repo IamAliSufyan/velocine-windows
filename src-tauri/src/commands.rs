@@ -472,14 +472,20 @@ pub async fn play_source(
     from_start: bool,
     start_ms: Option<u64>,
     save_progress: Option<bool>,
+    only_source: Option<bool>,
 ) -> Result<(), String> {
     work(app, move |app, s| {
         let ticket = s.play_request.next();
         if title.name.is_empty() && !name.is_empty() {
             title.name = name;
         }
-        let server_url = s.server();
-        let (playable, resolved_file_idx) = streams::resolve_playable(&source, &server_url)?;
+        // A downloaded video plays from its file, wherever it was started from.
+        let local = s.store.finished_download(
+            &title.id,
+            &video_id,
+            &source,
+            only_source.unwrap_or(false),
+        );
         let saved_offset_ms = if start_ms.is_none() && !from_start {
             s.library().ok().and_then(|list| {
                 list.into_iter()
@@ -494,14 +500,22 @@ pub async fn play_source(
             None
         };
         let start_s = player_tools::resolve_start_seconds(start_ms, from_start, saved_offset_ms);
-        let source_kind = match source.info_hash.as_deref() {
-            Some(hash) => PlayingSource::Torrent {
-                stats_url: player_tools::torrent_stats_url(&server_url, hash, resolved_file_idx),
-            },
-            None => PlayingSource::Http {
-                url: playable.url.clone(),
-                headers: playable.headers.clone(),
-            },
+        let (url, headers, source_kind, source) = if let Some(row) = local {
+            let kind = PlayingSource::Local(row.file_path.clone());
+            (row.file_path, BTreeMap::new(), kind, row.source)
+        } else {
+            let server_url = s.server();
+            let (playable, file_idx) = streams::resolve_playable(&source, &server_url)?;
+            let kind = match source.info_hash.as_deref() {
+                Some(hash) => PlayingSource::Torrent {
+                    stats_url: player_tools::torrent_stats_url(&server_url, hash, file_idx),
+                },
+                None => PlayingSource::Http {
+                    url: playable.url.clone(),
+                    headers: playable.headers.clone(),
+                },
+            };
+            (playable.url, playable.headers, kind, source)
         };
         let video = s.cached_video(&title.kind, &title.id, &video_id);
         let media_title =
@@ -511,9 +525,9 @@ pub async fn play_source(
             app,
             s,
             ticket,
-            &playable.url,
+            &url,
             start_s,
-            &playable.headers,
+            &headers,
             Some(session),
             source_kind,
             media_title,

@@ -250,6 +250,19 @@ kbd {
 }
 .feedback-pill.shown { opacity: 1; }
 
+/* How far a skip went, on the side it went to. Shown at once: it answers a key. */
+.skip-note {
+  position: absolute; top: 50%; transform: translate(-50%, -50%); z-index: 5;
+  display: grid; justify-items: center; gap: 8px; color: #fff; pointer-events: none;
+  font-size: 24px; line-height: 30px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-shadow: 0 0 2px #000, 0 1px 6px rgb(0 0 0 / 0.8);
+}
+.skip-note svg { filter: drop-shadow(0 0 2px #000); }
+.skip-note.back { left: 25%; }
+.skip-note.forward { left: 75%; }
+.player.mini .skip-note { gap: 4px; font-size: 14px; line-height: 18px; }
+.player.mini .skip-note svg { width: 24px; height: 24px; }
+
 /* Stats card (top left, translucent solid surface, no backdrop-filter) */
 .stats-card {
   position: absolute; top: 64px; left: 20px; z-index: 3;
@@ -598,8 +611,9 @@ kbd {
 .card-progress { position: absolute; z-index: 1; right: 0; bottom: 0; left: 0; height: 4px; background: rgb(0 0 0 / .7); }
 .card-progress-fill { height: 100%; background: var(--accent); }
 .cw-card { flex: 0 0 280px; width: 280px; }
-.cw-hit { position: relative; display: block; width: 280px; height: 158px; overflow: hidden; border-radius: 8px; background: var(--surface); }
-.cw-thumb, .cw-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.cw-hit { display: block; width: 280px; text-align: left; border-radius: 8px; color: var(--text-2); }
+.cw-thumb { position: relative; width: 100%; height: 158px; overflow: hidden; border-radius: 8px; background: var(--surface); }
+.cw-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .cw-thumb .poster-missing { position: absolute; inset: 0; }
 .cw-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .42); opacity: 0; }
 .cw-resume-pill { display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 999px; background: var(--accent); color: white; font-weight: 600; }

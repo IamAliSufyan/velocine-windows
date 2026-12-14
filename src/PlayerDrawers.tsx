@@ -360,6 +360,7 @@ export function EpisodesDrawer(props: {
   detailLoading: boolean;
   detailError: string;
   watchedIds: ReadonlySet<string>;
+  downloadedSource: (videoId: string) => StreamItem | null;
   animate: boolean;
   drawerRef: RefObject<HTMLDivElement>;
   onRetry: () => void;
@@ -412,6 +413,11 @@ export function EpisodesDrawer(props: {
       return;
     }
     const seq = ++lookupSeqRef.current;
+    const downloaded = props.downloadedSource(ep.id);
+    if (downloaded) {
+      props.onStartEpisode(ep, downloaded);
+      return;
+    }
     setLookingId(ep.id);
     let latestItems: StreamItem[] = [];
     api

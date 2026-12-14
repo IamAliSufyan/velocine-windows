@@ -755,6 +755,22 @@ export function findDoneDownloadForVideo(
   return best;
 }
 
+/** The finished download that plays when `source` is started, chosen the same way as `finished_download` in store.rs. */
+export function finishedDownloadFor(
+  items: readonly DownloadItem[],
+  titleId: string,
+  videoId: string,
+  source: StreamItem,
+  onlySource: boolean,
+): DownloadItem | null {
+  const same = findDoneDownloadForVideo(
+    items.filter((item) => isSameDownloadSource(item.source, source)),
+    titleId,
+    videoId,
+  );
+  return same ?? (onlySource ? null : findDoneDownloadForVideo(items, titleId, videoId));
+}
+
 /** Formats quality, size, and file line for the "Downloaded file" source card. */
 export function formatDownloadedCardMeta(item: DownloadItem): DownloadedCardMeta {
   const { facts } = item.source;
