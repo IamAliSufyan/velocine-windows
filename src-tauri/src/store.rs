@@ -9,7 +9,7 @@ use crate::stremio::meta::MetaItem;
 use crate::stremio::streams::StreamItem;
 
 const MAX_CACHE_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -108,7 +108,7 @@ impl Store {
             .map_err(db_err)?;
         }
 
-        if version < SCHEMA_VERSION {
+        if version < 2 {
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS downloads (
                     id TEXT PRIMARY KEY,
@@ -126,6 +126,24 @@ impl Store {
                     added_at INTEGER NOT NULL
                 );
                 PRAGMA user_version = 2;",
+            )
+            .map_err(db_err)?;
+        }
+
+        // Every profile has its own searches; the old ones belong to the first.
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(
+                "BEGIN;
+                CREATE TABLE searches (
+                    profile TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    used_at INTEGER NOT NULL,
+                    PRIMARY KEY (profile, query)
+                );
+                INSERT INTO searches SELECT '1', query, used_at FROM recent;
+                DROP TABLE recent;
+                PRAGMA user_version = 3;
+                COMMIT;",
             )
             .map_err(db_err)?;
         }
@@ -265,22 +283,22 @@ impl Store {
         rows.flatten().collect()
     }
 
-    pub fn recent_searches(&self, limit: usize) -> Vec<String> {
+    pub fn recent_searches(&self, profile: &str, limit: usize) -> Vec<String> {
         let Ok(conn) = self.conn.lock() else {
             return Vec::new();
         };
         let Ok(mut stmt) =
-            conn.prepare("SELECT query FROM recent ORDER BY used_at DESC LIMIT ?1")
+            conn.prepare("SELECT query FROM searches WHERE profile = ?1 ORDER BY used_at DESC LIMIT ?2")
         else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0)) else {
+        let Ok(rows) = stmt.query_map(params![profile, limit as i64], |r| r.get::<_, String>(0)) else {
             return Vec::new();
         };
         rows.flatten().collect()
     }
 
-    pub fn add_recent_search(&self, query: &str, now_ms: i64) -> Result<(), String> {
+    pub fn add_recent_search(&self, profile: &str, query: &str, now_ms: i64) -> Result<(), String> {
         let q = query.trim();
         if q.chars().count() < 2 {
             return Ok(());
@@ -288,16 +306,20 @@ impl Store {
         let conn = self.lock()?;
         // Case-insensitive deduplication before inserting the latest spelling.
         conn.execute(
-            "DELETE FROM recent WHERE LOWER(query) = LOWER(?1)",
-            params![q],
+            "DELETE FROM searches WHERE profile = ?1 AND LOWER(query) = LOWER(?2)",
+            params![profile, q],
         )
         .map_err(db_err)?;
         conn.execute(
-            "INSERT INTO recent (query, used_at) VALUES (?1, ?2)",
-            params![q, now_ms],
+            "INSERT INTO searches (profile, query, used_at) VALUES (?1, ?2, ?3)",
+            params![profile, q, now_ms],
         )
         .map_err(db_err)?;
         Ok(())
+    }
+
+    pub fn forget_searches(&self, profile: &str) -> Result<(), String> {
+        self.lock()?.execute("DELETE FROM searches WHERE profile = ?1", params![profile]).map(drop).map_err(db_err)
     }
 
     pub fn insert_download(&self, row: &DownloadRow) -> Result<(), String> {
@@ -536,7 +558,7 @@ mod tests {
             .put_cached("k1", &json!({"title": "Carmencita"}), 100)
             .expect("put");
         store.set_pref("server", "http://192.0.2.5:11470/").expect("pref");
-        store.add_recent_search("Nosferatu", 100).expect("recent");
+        store.add_recent_search("1", "Nosferatu", 100).expect("recent");
 
         let before = store.size_bytes();
         assert!(before > 0);
@@ -551,7 +573,8 @@ mod tests {
             Some("http://192.0.2.5:11470/")
         );
         assert_eq!(store.all_prefs().len(), 1);
-        assert_eq!(store.recent_searches(5), vec!["Nosferatu"]);
+        assert_eq!(store.recent_searches("1", 5), vec!["Nosferatu"]);
+        assert!(store.recent_searches("2", 5).is_empty());
     }
 
     #[test]
@@ -563,7 +586,7 @@ mod tests {
         {
             let store = Store::open(&path).expect("open 1");
             store.set_pref("theme", "dark").expect("pref");
-            store.add_recent_search("Carmencita", now).expect("recent");
+            store.add_recent_search("1", "Carmencita", now).expect("recent");
             store
                 .put_cached("fresh", &json!({"name": "Nosferatu"}), now)
                 .expect("fresh");
@@ -574,9 +597,23 @@ mod tests {
 
         let reopened = Store::open(&path).expect("open 2");
         assert_eq!(reopened.get_pref("theme").as_deref(), Some("dark"));
-        assert_eq!(reopened.recent_searches(5), vec!["Carmencita"]);
+        assert_eq!(reopened.recent_searches("1", 5), vec!["Carmencita"]);
         assert!(reopened.get_stale("fresh").is_some());
         assert!(reopened.get_stale("expired").is_none());
+    }
+
+    #[test]
+    fn searches_from_before_profiles_go_to_the_first() {
+        let conn = Connection::open_in_memory().expect("open");
+        conn.execute_batch(
+            "CREATE TABLE recent (query TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
+            CREATE TABLE cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, saved_at INTEGER NOT NULL);
+            INSERT INTO recent VALUES ('Nosferatu', 5);
+            PRAGMA user_version = 2;",
+        )
+        .expect("old database");
+        let store = Store::init(conn, 10).expect("init");
+        assert_eq!(store.recent_searches("1", 5), vec!["Nosferatu"]);
     }
 
     #[test]

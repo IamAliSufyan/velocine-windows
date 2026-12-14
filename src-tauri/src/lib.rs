@@ -6,6 +6,7 @@ mod local;
 mod mpv;
 mod picture;
 mod player_tools;
+mod profiles;
 mod secret;
 mod skip;
 mod store;
@@ -40,7 +41,9 @@ pub fn run() {
             let store = Store::open(folder.join("velocine.db"))?;
             let arguments: Vec<String> = std::env::args().collect();
             let file = commands::file_argument(&arguments, &std::env::current_dir().unwrap_or_default());
-            app.manage(State::new(store, secret::load(), file));
+            let locked = profiles::starts_locked(&store);
+            let key = if locked { None } else { profiles::load_key(&store) };
+            app.manage(State::new(store, key, locked, file));
             app.manage(updates::Updates::default());
             downloads::on_startup(app.handle());
             Ok(())
@@ -67,6 +70,12 @@ pub fn run() {
             commands::check_link_code,
             commands::sign_out,
             commands::account_email,
+            profiles::profiles,
+            profiles::profile_open,
+            profiles::profile_add,
+            profiles::profile_rename,
+            profiles::profile_set_pin,
+            profiles::profile_remove,
             browse::home_rows,
             browse::continue_watching,
             browse::catalogs,

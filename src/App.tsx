@@ -38,6 +38,7 @@ import { Library } from './Library';
 import { friendlyError } from './pages';
 import { type Command, Palette } from './Palette';
 import { Player } from './Player';
+import { ProfileButton, ProfileGate } from './Profiles';
 import { SearchPage } from './SearchPage';
 import { Settings } from './Settings';
 import { normalizeSkipMode, normalizeSkipStep } from './playerHelpers';
@@ -67,7 +68,10 @@ interface Playback {
   what?: { title: api.Title; videoId: string; source: api.StreamItem };
 }
 
-export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }) {
+export function App({ start, backdrop, onReopen, ...props }: { start: api.Start; profiles: api.Profiles; backdrop: boolean; onReopen: () => Promise<void> }) {
+  const [profiles, setProfiles] = useState(props.profiles);
+  /** The profile that asks for its PIN before it opens. */
+  const [asking, setAsking] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState(start.signedIn);
   const [prefs, setPrefs] = useState<Record<string, string>>(() => ({ ...start.prefs }));
   const [history, setHistory] = useState(() =>
@@ -295,6 +299,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         e.preventDefault();
         return;
       }
+      if (e.key === 'Escape' && asking) {
+        setAsking(null);
+        return;
+      }
       if (e.key === 'Escape' && !playing && !palette) {
         if (preview) {
           setPreview(null);
@@ -332,7 +340,7 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
       removeEventListener('mouseup', onMouse);
       removeEventListener('contextmenu', onMenu);
     };
-  }, [playing, palette, preview, page.name, history, go, step]);
+  }, [playing, palette, preview, asking, page.name, history, go, step]);
 
   // Restore saved scroll position when navigating Back / Forward, or scroll to top on new pages.
   useEffect(() => {
@@ -679,6 +687,11 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     />
   );
 
+  const openProfile = (profile: api.Profile) => {
+    if (profile.pin) setAsking(profile.id);
+    else void api.profileOpen(profile.id, null).then(onReopen).catch((e) => toast(String(e)));
+  };
+
   const dropVeil = dropping && (
     <div class="drop-veil" aria-hidden="true">
       <strong>{playing ? 'Drop subtitles or another video' : 'Drop a video to play it'}</strong>
@@ -715,6 +728,17 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     );
   }
 
+  if (profiles.locked) {
+    return (
+      <div class="locked">
+        <header data-tauri-drag-region><WindowButtons /></header>
+        <ProfileGate profiles={profiles} chosen={profiles.current} onOpened={onReopen} />
+        {closeDialog}
+        <ToastHost />
+      </div>
+    );
+  }
+
   return (
     <div class={`app ${narrow ? 'narrow' : ''} ${!backdrop || theme.id === 'oled' ? 'solid' : ''}`}>
       <header class="topbar" data-tauri-drag-region>
@@ -740,6 +764,13 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           <i class={`dot ${online ? 'on' : ''}`} />
           <span>{online === null ? 'Checking server' : online ? 'Server online' : 'Server offline'}</span>
         </button>
+        {profiles.list.length > 1 && (
+          <ProfileButton
+            profiles={profiles}
+            onOpen={openProfile}
+            onManage={() => go({ name: 'settings' })}
+          />
+        )}
         <WindowButtons />
       </header>
 
@@ -852,6 +883,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
         {page.name === 'settings' && (
           <Settings
             signedIn={signedIn}
+            profiles={profiles}
+            onProfiles={setProfiles}
+            onOpenProfile={openProfile}
+            onReopen={onReopen}
             theme={theme.id}
             heroOn={prefs.hero !== 'off'}
             autoNext={prefs.autoNext !== 'no'}
@@ -922,6 +957,11 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
             onPlay={() => openTitle(preview, { autoPlay: true })}
             onHide={() => setPreview(null)}
           />
+        </div>
+      )}
+      {asking && (
+        <div class="veil confirm-veil" onMouseDown={(e) => e.target === e.currentTarget && setAsking(null)}>
+          <ProfileGate profiles={profiles} chosen={asking} onOpened={onReopen} onCancel={() => setAsking(null)} />
         </div>
       )}
       <UpdateDialog updates={updates} />

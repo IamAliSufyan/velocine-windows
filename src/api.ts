@@ -110,6 +110,19 @@ export interface Start {
   file: string | null;
 }
 
+export interface Profile {
+  id: string;
+  name: string;
+  pin: boolean;
+}
+
+export interface Profiles {
+  list: Profile[];
+  current: string;
+  /** The current profile waits for its PIN. */
+  locked: boolean;
+}
+
 export interface LinkCode {
   code: string;
   link: string;
@@ -153,6 +166,12 @@ export interface Release {
   at: number;
 }
 
+export const profiles = () => invoke<Profiles>('profiles');
+export const profileOpen = (id: string, pin: string | null) => invoke<void>('profile_open', { id, pin });
+export const profileAdd = (name: string) => invoke<void>('profile_add', { name });
+export const profileRename = (id: string, name: string) => invoke<Profiles>('profile_rename', { id, name });
+export const profileSetPin = (pin: string | null) => invoke<Profiles>('profile_set_pin', { pin });
+export const profileRemove = (id: string) => invoke<Profiles>('profile_remove', { id });
 export const hasRtx = () => invoke<boolean>('has_rtx');
 export const openMpvConf = () => invoke<void>('open_mpv_conf');
 export const calendar = () => invoke<Release[]>('calendar');

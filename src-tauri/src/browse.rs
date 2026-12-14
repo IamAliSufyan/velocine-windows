@@ -12,6 +12,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::commands::{ADDON_TIMEOUT, DAY, MINUTE, Session, State, file_name, lock, now, work};
 use crate::local::{self, Guess, LocalFile};
+use crate::profiles;
 use crate::stremio::addon::{self, Addon, Catalog};
 use crate::stremio::library::{self, LibraryItem};
 use crate::stremio::meta::{self, MetaDetail, MetaItem};
@@ -337,12 +338,12 @@ pub async fn search_addons(app: AppHandle, query: String) -> Result<Vec<MetaItem
 
 #[tauri::command]
 pub async fn recent_searches(app: AppHandle) -> Result<Vec<String>, String> {
-    work(app, |_, s| Ok(s.store.recent_searches(6))).await
+    work(app, |_, s| Ok(s.store.recent_searches(&profiles::current(&s.store), 6))).await
 }
 
 #[tauri::command]
 pub async fn add_recent_search(app: AppHandle, query: String) -> Result<(), String> {
-    work(app, move |_, s| s.store.add_recent_search(&query, now())).await
+    work(app, move |_, s| s.store.add_recent_search(&profiles::current(&s.store), &query, now())).await
 }
 
 #[tauri::command]

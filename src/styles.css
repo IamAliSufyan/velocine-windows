@@ -957,3 +957,24 @@ input.edit-row-name:focus { border-color: var(--accent); background: var(--surfa
 
 /* Above the player's buttons. */
 .player ~ .toast-host { bottom: 120px; }
+
+/* Profiles */
+.avatar { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; color: rgb(255 255 255 / 0.96); font-size: 12px; font-style: normal; font-weight: 700; }
+.row .avatar { width: 36px; height: 36px; font-size: 15px; }
+.profile-name { display: flex; align-items: center; gap: 12px; }
+.profile-name > div { flex: 1; min-width: 0; }
+.profile-name input { width: 100%; margin-left: -8px; font-weight: 600; }
+.locked { display: grid; grid-template-rows: 48px 1fr; height: 100vh; background: var(--bg); }
+.locked > header { display: flex; justify-content: flex-end; }
+.profile-gate { display: grid; align-content: center; justify-items: center; gap: 20px; }
+.profile-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 720px; }
+.profile-tiles button { display: grid; justify-items: center; gap: 12px; width: 136px; padding: 16px 12px; border-radius: 14px; font-weight: 600; color: var(--text-2); transition: background-color 120ms ease, color 120ms ease; }
+.profile-tiles button[aria-current] { background: var(--surface-hover); color: var(--text); }
+.profile-tiles span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-tiles .avatar { width: 88px; height: 88px; font-size: 36px; }
+@media (hover: hover) { .profile-tiles button:hover { background: var(--surface); color: var(--text); } .profile-tiles button[aria-current]:hover { background: var(--surface-hover); } }
+.pin { width: 180px; height: 56px; border: 1px solid var(--line-strong); border-radius: 12px; background: rgb(255 255 255 / 0.05); color: var(--text); font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: 0.4em; text-indent: 0.4em; text-align: center; }
+.pin:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pin.small { width: 120px; height: 40px; border-radius: 8px; font-size: 18px; }
+.profile-gate .error { min-height: 18px; }
+.gate-actions { display: flex; gap: 20px; }

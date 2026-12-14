@@ -1,6 +1,7 @@
 import { availableMonitors, type Monitor } from '@tauri-apps/api/window';
 import { useEffect, useState } from 'preact/hooks';
 import * as api from './api';
+import { ProfileSettings } from './Profiles';
 import { CLOSE_BUTTON_OPTIONS } from './downloadsText';
 import { SKIP_MODES, type SkipMode, SKIP_STEPS } from './playerHelpers';
 import { fileSize, THEMES } from './shell';
@@ -50,6 +51,10 @@ export function Settings(props: {
   downloadFolder: string;
   version: string;
   autoUpdate: boolean;
+  profiles: api.Profiles;
+  onProfiles: (profiles: api.Profiles) => void;
+  onOpenProfile: (profile: api.Profile) => void;
+  onReopen: () => Promise<void>;
   hdr: boolean;
   onHdr: (on: boolean) => void;
   rtx: boolean;
@@ -132,6 +137,8 @@ export function Settings(props: {
           </div>
         </div>
       </section>
+
+      <ProfileSettings profiles={props.profiles} onChange={props.onProfiles} onOpen={props.onOpenProfile} onReopen={props.onReopen} />
 
       <section>
         <h2>Theme</h2>

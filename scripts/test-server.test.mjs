@@ -244,6 +244,8 @@ describe('test-server', () => {
     assert.equal(createdJson.guessedFileIdx, 0);
 
     const disk = readFileSync(resolve(import.meta.dirname, 'media/test-pattern.mp4'));
+    const stats = JSON.parse((await httpReq('GET', `/${hash}/0/stats.json`)).body);
+    assert.ok(stats.peers > 0);
     const rangeRes = await httpReq('GET', `/${hash}/0`, { Range: 'bytes=0-1023' });
     assert.equal(rangeRes.status, 206);
     assert.equal(rangeRes.headers['content-range'], `bytes 0-1023/${disk.length}`);

@@ -22,7 +22,7 @@ use crate::stremio::next;
 use crate::stremio::streams::{self, StreamItem};
 use crate::stremio::{progress, server};
 use crate::video_window::VideoWindow;
-use crate::{http, picture, secret};
+use crate::{http, picture, profiles};
 
 /// The addon Stremio itself gives to people without an account.
 const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
@@ -147,6 +147,9 @@ impl Seen {
 pub struct State {
     pub(crate) store: Store,
     key: Mutex<Option<String>>,
+    /// The current profile waits for its PIN.
+    locked: AtomicBool,
+    pub(crate) pin_tries: Mutex<profiles::Tries>,
     file: Mutex<Option<PathBuf>>,
     playing: Mutex<Option<Playing>>,
     next_generation: AtomicU64,
@@ -168,10 +171,12 @@ impl State {
         lock(&self.playing).as_ref().map(|p| p.player.core())
     }
 
-    pub fn new(store: Store, key: Option<String>, file: Option<PathBuf>) -> Self {
+    pub fn new(store: Store, key: Option<String>, locked: bool, file: Option<PathBuf>) -> Self {
         State {
             store,
             key: Mutex::new(key),
+            locked: AtomicBool::new(locked),
+            pin_tries: Mutex::default(),
             file: Mutex::new(file),
             playing: Mutex::new(None),
             next_generation: AtomicU64::new(0),
@@ -272,12 +277,30 @@ impl State {
 
     /// Takes a new sign-in, or none. What was saved for the old account goes away.
     fn change_account(&self, key: Option<String>) -> Result<(), String> {
-        match &key {
-            Some(key) => secret::save(key)?,
-            None => secret::forget()?,
-        }
+        self.unlocked()?;
+        profiles::save_key(&self.store, key.as_deref())?;
+        self.change_profile(key)
+    }
+
+    /// Takes the sign-in of the profile that was just opened.
+    pub(crate) fn change_profile(&self, key: Option<String>) -> Result<(), String> {
         *lock(&self.key) = key;
+        self.locked.store(false, Ordering::Release);
         self.store.clear_cache().map(drop)
+    }
+
+    pub(crate) fn lock_profile(&self) -> Result<(), String> {
+        self.change_profile(None)?;
+        self.locked.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub(crate) fn locked(&self) -> bool {
+        self.locked.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn unlocked(&self) -> Result<(), String> {
+        if self.locked() { Err("Enter the PIN first.".into()) } else { Ok(()) }
     }
 
     pub(crate) fn server(&self) -> String {
@@ -386,8 +409,8 @@ pub async fn start(app: AppHandle) -> Result<Start, String> {
 }
 
 fn check_page_pref(key: &str) -> Result<(), String> {
-    if matches!(key, "downloadFolder" | "folders") {
-        return Err("That setting can only be changed through the folder picker.".to_string());
+    if matches!(key, "downloadFolder" | "folders" | "profiles" | "profile") {
+        return Err("That setting has its own place in Settings.".to_string());
     }
     Ok(())
 }
@@ -1166,7 +1189,7 @@ mod tests {
     use super::*;
 
     fn state() -> State {
-        State::new(Store::open_in_memory().unwrap(), None, None)
+        State::new(Store::open_in_memory().unwrap(), None, false, None)
     }
 
     #[test]

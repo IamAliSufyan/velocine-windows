@@ -691,6 +691,9 @@ async function handleHttp(req, res) {
     return sendJson(res, 200, [...changedLibrary.values()]);
   }
   let m;
+  if (req.method === 'GET' && /^\/[0-9a-fA-F]+\/\d+\/stats\.json$/.test(path)) {
+    return sendJson(res, 200, { downloadSpeed: 2_500_000, peers: 12 });
+  }
   if (req.method === 'POST' && (m = path.match(/^\/([0-9a-fA-F]+)\/create$/))) {
     try {
       await readJson(req);
