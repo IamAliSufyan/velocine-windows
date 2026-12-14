@@ -20,6 +20,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as api from './api';
 import type { LibraryActions } from './Card';
 import { Discover } from './Discover';
+import { Downloads, type DownloadsStore } from './Downloads';
+import { applyDownloadProgress, formatDownloadMediaTitle } from './downloadsText';
 import { Home } from './Home';
 import { Library } from './Library';
 import { friendlyError } from './pages';
@@ -64,6 +66,14 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   const [online, setOnline] = useState<boolean | null>(null);
   const [inLibrary, setInLibrary] = useState<Set<string>>(() => new Set());
   const [watchedIds, setWatchedIds] = useState<Set<string>>(() => new Set());
+  const [downloadItems, setDownloadItems] = useState<api.DownloadItem[]>([]);
+  const [downloadSummary, setDownloadSummary] = useState<api.DownloadsSummary>({
+    usedBytes: 0,
+    freeBytes: null,
+    folder: '',
+  });
+  const [downloadsLoading, setDownloadsLoading] = useState(true);
+  const [downloadsError, setDownloadsError] = useState('');
 
   const page = current(history);
   const pageElement = useRef<HTMLElement>(null);
@@ -72,6 +82,8 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   historyAtRef.current = history.at;
   const playSeq = useRef(1);
   const libSyncSeq = useRef(0);
+  const downloadItemsRef = useRef<api.DownloadItem[]>([]);
+  const downloadsSeq = useRef(0);
 
   const theme = themeById(prefs.theme);
   const narrow = prefs.rail === 'narrow';
@@ -107,6 +119,45 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   useEffect(() => {
     refreshLibrary();
   }, [refreshLibrary]);
+
+  const refreshDownloads = useCallback(() => {
+    const seq = ++downloadsSeq.current;
+    api.downloads().then(
+      (res) => {
+        if (downloadsSeq.current !== seq) return;
+        downloadItemsRef.current = res.items;
+        setDownloadItems(res.items);
+        setDownloadSummary(res.summary);
+        setDownloadsError('');
+        setDownloadsLoading(false);
+      },
+      (err) => {
+        if (downloadsSeq.current !== seq) return;
+        setDownloadsError(friendlyError(err, 'Try again in a moment.'));
+        setDownloadsLoading(false);
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    refreshDownloads();
+    const stop = api.onDownloads((updates) => {
+      if (!alive || !Array.isArray(updates) || updates.length === 0) return;
+      const merged = applyDownloadProgress(downloadItemsRef.current, updates);
+      if (merged.changed) {
+        downloadItemsRef.current = merged.items;
+        setDownloadItems(merged.items);
+      }
+      if (merged.stateChanged || merged.unknownId) {
+        refreshDownloads();
+      }
+    });
+    return () => {
+      alive = false;
+      void stop.then((s) => s());
+    };
+  }, [refreshDownloads]);
 
   const go = useCallback((to: Page) => {
     if (pageElement.current) {
@@ -315,6 +366,92 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
     });
   }, []);
 
+  const playDownload = useCallback((item: api.DownloadItem) => {
+    const key = `download:${++playSeq.current}:${item.id}`;
+    const displayName = formatDownloadMediaTitle(item);
+    setPlaying({
+      key,
+      name: displayName,
+      startPlay: () => api.playDownload(item.id),
+      what: { title: item.title, videoId: item.videoId, source: item.source },
+    });
+  }, []);
+
+  const downloadsStore = useMemo<DownloadsStore>(
+    () => ({
+      items: downloadItems,
+      summary: downloadSummary,
+      loading: downloadsLoading,
+      error: downloadsError,
+      refresh: refreshDownloads,
+      pause: async (ids: string[]) => {
+        if (!ids.length) return;
+        try {
+          await api.downloadPause(ids);
+        } catch (err) {
+          toast(friendlyError(err, 'Try again in a moment.'));
+        } finally {
+          refreshDownloads();
+        }
+      },
+      resume: async (ids: string[]) => {
+        if (!ids.length) return;
+        try {
+          await api.downloadResume(ids);
+        } catch (err) {
+          toast(friendlyError(err, 'Try again in a moment.'));
+        } finally {
+          refreshDownloads();
+        }
+      },
+      remove: async (ids: string[], deleteFile: boolean) => {
+        if (!ids.length) return;
+        try {
+          await api.downloadRemove(ids, deleteFile);
+          if (deleteFile) {
+            toast(
+              ids.length === 1
+                ? 'Removed and moved file to the Recycle Bin.'
+                : `Removed ${ids.length} downloads and moved finished files to the Recycle Bin.`,
+            );
+          } else {
+            toast(ids.length === 1 ? 'Removed from downloads.' : `Removed ${ids.length} downloads.`);
+          }
+        } catch (err) {
+          toast(friendlyError(err, 'Try again in a moment.'));
+        } finally {
+          refreshDownloads();
+        }
+      },
+      clearDone: async () => {
+        try {
+          await api.downloadClearDone();
+          toast('Cleared finished downloads.');
+        } catch (err) {
+          toast(friendlyError(err, 'Try again in a moment.'));
+        } finally {
+          refreshDownloads();
+        }
+      },
+      reveal: async (id: string) => {
+        try {
+          await api.downloadReveal(id);
+        } catch (err) {
+          toast(friendlyError(err, 'Check that the file is still in your download folder.'));
+        }
+      },
+      openFolder: async () => {
+        try {
+          await api.downloadFolderOpen();
+        } catch (err) {
+          toast(friendlyError(err, 'Check that your download folder is accessible.'));
+        }
+      },
+      play: playDownload,
+    }),
+    [downloadItems, downloadSummary, downloadsLoading, downloadsError, refreshDownloads, playDownload],
+  );
+
   const lib = useMemo<LibraryActions>(
     () => ({
       signedIn,
@@ -499,13 +636,10 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
           />
         )}
         {page.name === 'downloads' && (
-          <div class="empty">
-            <h1>Downloads</h1>
-            <p>Offline downloads are not available yet. Local video folders are available in Library.</p>
-            <button class="button" onClick={() => go({ name: 'library' })}>
-              Open Library
-            </button>
-          </div>
+          <Downloads
+            store={downloadsStore}
+            onOpenDiscover={() => go({ name: 'discover' })}
+          />
         )}
         {page.name === 'search' && (
           <SearchPage
