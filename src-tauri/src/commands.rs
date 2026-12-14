@@ -177,6 +177,9 @@ pub struct State {
     hover: HoverState,
     mini: Mutex<Option<SavedWindow>>,
     pub(crate) library_write: Mutex<()>,
+    pub(crate) addons_write: Mutex<()>,
+    pub(crate) addons_undo: Mutex<Option<crate::addons::AddonsUndo>>,
+    cache_epoch: AtomicU64,
     pub(crate) downloads: crate::downloads::DownloadManager,
     pub(crate) keeper: stream_server::Keeper,
 }
@@ -205,6 +208,9 @@ impl State {
             hover: HoverState::default(),
             mini: Mutex::new(None),
             library_write: Mutex::new(()),
+            addons_write: Mutex::new(()),
+            addons_undo: Mutex::new(None),
+            cache_epoch: AtomicU64::new(0),
             downloads: crate::downloads::DownloadManager::new(),
             keeper: stream_server::Keeper::default(),
         }
@@ -216,6 +222,27 @@ impl State {
 
     pub fn set_file(&self, file: PathBuf) {
         *lock(&self.file) = Some(file);
+    }
+
+    pub(crate) fn cache_epoch(&self) -> u64 {
+        self.cache_epoch.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn clear_cache(&self) -> Result<(), String> {
+        self.cache_epoch.fetch_add(1, Ordering::AcqRel);
+        self.store.clear_cache().map(drop)
+    }
+
+    pub(crate) fn put_cached_if_current(
+        &self,
+        epoch: u64,
+        name: &str,
+        value: &serde_json::Value,
+    ) -> Result<(), String> {
+        if self.cache_epoch() == epoch {
+            self.store.put_cached(name, value, now())?;
+        }
+        Ok(())
     }
 
     /// The saved answer while it is fresh, else a new one, else the old one when there is no internet.
@@ -230,12 +257,13 @@ impl State {
             return Ok(saved);
         }
         let account = self.key();
+        let epoch = self.cache_epoch();
         match fetch() {
             Ok(fresh) => {
-                // An answer that arrives after signing out belongs to the old account.
-                if self.key() == account {
+                // An answer that arrives after signing out or clearing the cache belongs to an older state.
+                if self.key() == account && self.cache_epoch() == epoch {
                     let value = serde_json::to_value(&fresh).map_err(|e| e.to_string())?;
-                    self.store.put_cached(name, &value, now())?;
+                    self.put_cached_if_current(epoch, name, &value)?;
                 }
                 Ok(fresh)
             }
@@ -307,8 +335,9 @@ impl State {
     /// Takes the sign-in of the profile that was just opened.
     pub(crate) fn change_profile(&self, key: Option<String>) -> Result<(), String> {
         *lock(&self.key) = key;
+        *lock(&self.addons_undo) = None;
         self.locked.store(false, Ordering::Release);
-        self.store.clear_cache().map(drop)
+        self.clear_cache()
     }
 
     pub(crate) fn lock_profile(&self) -> Result<(), String> {
@@ -422,7 +451,12 @@ pub async fn start(app: AppHandle) -> Result<Start, String> {
     work(app, |app, s| {
         Ok(Start {
             signed_in: s.key().is_some(),
-            prefs: s.store.all_prefs(),
+            prefs: s
+                .store
+                .all_prefs()
+                .into_iter()
+                .filter(|(k, _)| !k.starts_with("addonsBackup:"))
+                .collect(),
             version: app.package_info().version.to_string(),
             file: lock(&s.file).as_deref().map(file_name),
         })
@@ -431,7 +465,9 @@ pub async fn start(app: AppHandle) -> Result<Start, String> {
 }
 
 fn check_page_pref(key: &str) -> Result<(), String> {
-    if matches!(key, "downloadFolder" | "folders" | "profiles" | "profile") {
+    if matches!(key, "downloadFolder" | "folders" | "profiles" | "profile")
+        || key.starts_with("addonsBackup:")
+    {
         return Err("That setting has its own place in Settings.".to_string());
     }
     Ok(())
@@ -514,7 +550,7 @@ pub async fn cache_size(app: AppHandle) -> Result<u64, String> {
 
 #[tauri::command]
 pub async fn clear_cache(app: AppHandle) -> Result<(), String> {
-    work(app, |_, s| s.store.clear_cache().map(drop)).await
+    work(app, |_, s| s.clear_cache()).await
 }
 
 /// Plays the file the app was opened with. The page never names a path itself.
@@ -1418,6 +1454,17 @@ mod tests {
         });
         assert_eq!(answer, Ok(1));
         assert!(s.store.get_stale("library").is_none());
+    }
+
+    #[test]
+    fn an_answer_after_clear_cache_is_not_saved() {
+        let s = state();
+        let answer = s.cached("home", MINUTE, || {
+            s.clear_cache().unwrap();
+            Ok(1)
+        });
+        assert_eq!(answer, Ok(1));
+        assert!(s.store.get_stale("home").is_none());
     }
 
     #[test]

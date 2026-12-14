@@ -382,9 +382,31 @@ const sourceManifest = {
   catalogs: [],
 };
 
-const addonCollection = [
-  { transportUrl: `${CINEMETA}/manifest.json`, manifest: catalogManifest },
-  { transportUrl: `${CINEMETA}/sources/manifest.json`, manifest: sourceManifest },
+const extraManifest = {
+  id: 'org.velocine.test.extra',
+  version: '1.0.0',
+  name: 'Test Extra',
+  description: 'Extra test addon for automated checks',
+  types: ['movie'],
+  resources: ['subtitles'],
+  catalogs: [],
+  behaviorHints: { configurable: true },
+};
+
+const personalManifest = {
+  id: 'org.velocine.test.personal',
+  version: '1.0.0',
+  name: 'Test Personal',
+  description: 'Configured test addon with personal settings',
+  types: ['movie'],
+  resources: ['stream'],
+  catalogs: [],
+  behaviorHints: { configurable: true },
+};
+
+let addonCollection = [
+  { transportUrl: `${CINEMETA}/manifest.json`, manifest: catalogManifest, flags: { official: true, protected: true } },
+  { transportUrl: `${CINEMETA}/sources/manifest.json`, manifest: sourceManifest, flags: { official: false, protected: false } },
 ];
 
 const QUALITIES = ['2160p', '1080p', '720p', '480p'];
@@ -562,6 +584,9 @@ async function handleHttps(req, res) {
   if (req.method === 'GET' && path === '/test/tv') {
     return sendJson(res, 200, { log: tvLog, status: tvStatus() });
   }
+  if (req.method === 'GET' && path === '/test/addons') {
+    return sendJson(res, 200, addonCollection);
+  }
   if (req.method === 'POST' && path === '/test/stream-server') {
     await setStreamServer(url.searchParams.get('on') === '1');
     return sendJson(res, 200, { on: httpServer.listening });
@@ -607,6 +632,14 @@ async function handleHttps(req, res) {
         result: { addons: addonCollection, lastModified: '2026-12-01T00:00:00.000Z' },
       });
     }
+    if (path === '/api/addonCollectionSet') {
+      if (!requireAuth(body, res)) return;
+      if (!Array.isArray(body.addons) || body.addons.length === 0) {
+        return sendJson(res, 200, { error: { code: 400, message: 'Addon list cannot be empty' } });
+      }
+      addonCollection = body.addons;
+      return sendJson(res, 200, { result: { success: true } });
+    }
     if (path === '/api/datastoreGet') {
       if (!requireAuth(body, res)) return;
       if (body.collection !== 'libraryItem') return sendJson(res, 200, { result: [] });
@@ -634,6 +667,8 @@ async function handleHttps(req, res) {
 
   if (path === '/manifest.json') return sendJson(res, 200, catalogManifest);
   if (path === '/sources/manifest.json') return sendJson(res, 200, sourceManifest);
+  if (path === '/extra/manifest.json') return sendJson(res, 200, extraManifest);
+  if (path === '/key=test-secret-token-1234/manifest.json') return sendJson(res, 200, personalManifest);
 
   if (path === '/api/v2/create') {
     return sendJson(res, 200, {
@@ -757,6 +792,9 @@ async function handleHttp(req, res) {
   }
   if (req.method === 'GET' && path === '/test/tv') {
     return sendJson(res, 200, { log: tvLog, status: tvStatus() });
+  }
+  if (req.method === 'GET' && path === '/test/addons') {
+    return sendJson(res, 200, addonCollection);
   }
   if (req.method === 'GET' && (path === '/casting' || path === '/casting/')) {
     return sendJson(res, 200, [

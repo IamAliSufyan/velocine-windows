@@ -409,3 +409,39 @@ export const taskbarButtons = (playing: boolean, paused: boolean, hasPrevious: b
 export const checkUpdate = (asked: boolean) => invoke<UpdateInfo | null>('check_update', { asked });
 export const downloadUpdate = () => invoke<void>('download_update');
 export const installUpdate = () => invoke<void>('install_update');
+
+export interface AddonInfo {
+  url: string;
+  name: string;
+  version: string;
+  description: string | null;
+  logo: string | null;
+  kinds: string[];
+  isProtected: boolean;
+  configureUrl: string | null;
+  personal: boolean;
+}
+
+export interface SharedAddon {
+  url: string;
+  name: string;
+  personal: boolean;
+  installed: boolean;
+}
+
+export interface InstallResult {
+  added: number;
+  kept: number;
+  failed: string[];
+}
+
+export const addonList = () => invoke<AddonInfo[]>('addon_list');
+export const addonLook = (link: string) => invoke<AddonInfo>('addon_look', { link });
+export const addonAdd = (link: string) => invoke<AddonInfo[]>('addon_add', { link });
+export const addonRemove = (url: string) => invoke<AddonInfo[]>('addon_remove', { url });
+export const addonMove = (url: string, to: number) => invoke<AddonInfo[]>('addon_move', { url, to });
+export const addonsUndo = () => invoke<AddonInfo[]>('addons_undo');
+export const addonsShare = (urls: string[]) => invoke<string>('addons_share', { urls });
+export const addonsShareRead = (text: string) => invoke<SharedAddon[]>('addons_share_read', { text });
+export const addonsInstall = (urls: string[], names?: string[]) =>
+  invoke<InstallResult>('addons_install', { urls, names: names ?? null });

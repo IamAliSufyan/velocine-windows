@@ -671,6 +671,83 @@ await slow(false);
 await page.key('4', 52, CTRL);
 await press('.downloads-page', 'Clear finished', 60);
 await until('the empty downloads page', () => has('.downloads-page .empty'));
+await step('addons', async () => {
+  const serverAddons = () => fetch('http://127.0.0.1:11470/test/addons').then((r) => r.json());
+  const extraUrl = 'https://v3-cinemeta.strem.io/extra/manifest.json';
+  const personalUrl = 'https://v3-cinemeta.strem.io/key=test-secret-token-1234/manifest.json';
+
+  await page.key('6', 54, CTRL);
+  await until('the addons list', () => page.run(`document.querySelectorAll('.addon-row:not(.addon-skel)').length >= 2`));
+  await sleep(600);
+  picture('40-addons');
+  expect('protected addon has no remove button', !(await has('[aria-label="Remove Test Catalog"]')));
+  expect('server starts with 2 addons', (await serverAddons()).length === 2);
+
+  await press('.addons-head-actions', 'Add addon');
+  await until('the add addon dialog', () => has('.addon-dialog .addon-input'));
+  await page.fill('.addon-dialog .addon-input', extraUrl);
+  await until('the found addon', () => page.run(`document.querySelector('.addon-found')?.innerText.includes('Test Extra')`));
+  picture('41-addon-found');
+  await press('.addon-dialog', 'Install');
+  await until('Test Extra in the list', () => page.run(`document.querySelector('.addons-list')?.innerText.includes('Test Extra')`));
+  expect('server has Test Extra after add', (await serverAddons()).some((a) => a.transportUrl === extraUrl));
+
+  await press('.addons-head-actions', 'Add addon');
+  await until('the add addon dialog', () => has('.addon-dialog .addon-input'));
+  await page.fill('.addon-dialog .addon-input', personalUrl);
+  await until('Test Personal found', () => page.run(`document.querySelector('.addon-found')?.innerText.includes('Test Personal')`));
+  await press('.addon-dialog', 'Install');
+  await until('Test Personal in the list', () => page.run(`document.querySelector('.addons-list')?.innerText.includes('Test Personal')`));
+  expect('server has 4 addons after adding Test Personal', (await serverAddons()).length === 4);
+
+  await press('.addons-head-actions', 'Share');
+  await until('the share dialog', () => has('.addon-dialog .addon-dialog-list'));
+  const shareCheck = await page.run(`(() => {
+    const rows = [...document.querySelectorAll('.addon-dialog .addon-check-row')];
+    const personal = rows.find((r) => r.innerText.includes('Test Personal'));
+    const extra = rows.find((r) => r.innerText.includes('Test Extra'));
+    const prot = rows.find((r) => r.innerText.includes('Test Catalog'));
+    return {
+      personalUnchecked: !!personal && !personal.querySelector('input').checked,
+      personalWarn: !!personal && personal.innerText.includes('private key'),
+      extraChecked: !!extra && extra.querySelector('input').checked,
+      noProtected: !prot,
+    };
+  })()`);
+  expect('share leaves out protected and leaves personal unchecked', shareCheck.personalUnchecked && shareCheck.personalWarn && shareCheck.extraChecked && shareCheck.noProtected);
+  picture('42-share');
+  const togglePersonal = () => page.run(`[...document.querySelectorAll('.addon-dialog .addon-check-row')].find((r) => r.innerText.includes('Test Personal')).querySelector('input').click()`);
+  await togglePersonal();
+  await until('code with personal ready', () => page.run(`!!${button('.addon-dialog', 'Copy code')}`));
+  await togglePersonal();
+  await press('.addon-dialog', 'Copy code');
+  await until('Copied button', () => page.run(`[...document.querySelectorAll('.addon-dialog button')].some((b) => b.innerText.trim() === 'Copied')`));
+  const code = execFileSync('pwsh', ['-NoProfile', '-Command', 'Get-Clipboard -Raw']).toString().trim();
+  expect('copied a share code', code.startsWith('velocine-addons:'));
+  const shared = JSON.parse(Buffer.from(code.slice('velocine-addons:'.length), 'base64url').toString('utf8'));
+  expect('unticked personal addon is not in the copied share code', !shared.addons.some((a) => a.url === personalUrl));
+  await page.key(...ESC);
+  await until('the share dialog to close', async () => !(await has('.addon-dialog')));
+
+  await page.click('[aria-label="Remove Test Extra"]');
+  await until('Test Extra removed', () => page.run(`!document.querySelector('.addons-list')?.innerText.includes('Test Extra')`));
+  expect('server dropped Test Extra', !(await serverAddons()).some((a) => a.transportUrl === extraUrl));
+
+  await press('.addons-head-actions', 'Add addon');
+  await until('the add addon dialog', () => has('.addon-dialog .addon-input'));
+  await page.fill('.addon-dialog .addon-input', code);
+  await until('the share code list', () => page.run(`document.querySelector('.addon-dialog-list')?.innerText.includes('Test Extra')`));
+  await press('.addon-dialog', 'Install 1 addon');
+  await until('Test Extra restored', () => page.run(`document.querySelector('.addons-list')?.innerText.includes('Test Extra')`));
+  expect('server has Test Extra again after paste', (await serverAddons()).some((a) => a.transportUrl === extraUrl));
+
+  await page.click('[aria-label="Remove Test Extra"]');
+  await until('Test Extra removed again', () => page.run(`!document.querySelector('.addons-list')?.innerText.includes('Test Extra')`));
+  await page.click('[aria-label="Remove Test Personal"]');
+  await until('Test Personal removed', () => page.run(`!document.querySelector('.addons-list')?.innerText.includes('Test Personal')`));
+  const finalList = await serverAddons();
+  expect('server addons back to original 2', finalList.length === 2 && !finalList.some((a) => a.transportUrl === extraUrl || a.transportUrl === personalUrl));
+});
 await step('big screen and gamepad', async () => {
   await page.key('1', 49, CTRL);
   await page.home();

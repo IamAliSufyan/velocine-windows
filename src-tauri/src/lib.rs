@@ -1,3 +1,4 @@
+mod addons;
 mod browse;
 mod calendar;
 mod cast;
@@ -146,6 +147,15 @@ pub fn run() {
             updates::check_update,
             updates::download_update,
             updates::install_update,
+            addons::addon_list,
+            addons::addon_look,
+            addons::addon_add,
+            addons::addon_remove,
+            addons::addon_move,
+            addons::addons_undo,
+            addons::addons_share,
+            addons::addons_share_read,
+            addons::addons_install,
         ])
         .build(tauri::generate_context!())
         .expect("Velocine could not start")

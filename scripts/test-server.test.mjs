@@ -340,4 +340,42 @@ describe('test-server', () => {
     const back = await httpReq('GET', '/settings');
     assert.equal(back.status, 200);
   });
+
+  it('serves extra addons and updates addonCollectionSet while refusing an empty list', async () => {
+    const extra = JSON.parse((await httpsReq('GET', '/extra/manifest.json', undefined, 'v3-cinemeta.strem.io')).body);
+    assert.equal(extra.id, 'org.velocine.test.extra');
+    assert.equal(extra.name, 'Test Extra');
+
+    const personal = JSON.parse(
+      (await httpsReq('GET', '/key=test-secret-token-1234/manifest.json', undefined, 'v3-cinemeta.strem.io')).body,
+    );
+    assert.equal(personal.id, 'org.velocine.test.personal');
+    assert.equal(personal.name, 'Test Personal');
+
+    const initial = JSON.parse(
+      (await httpsReq('POST', '/api/addonCollectionGet', { type: 'AddonCollectionGet', authKey, update: true })).body,
+    ).result.addons;
+    assert.equal(initial.length, 2);
+
+    const refused = JSON.parse(
+      (await httpsReq('POST', '/api/addonCollectionSet', { type: 'AddonCollectionSet', authKey, addons: [] })).body,
+    );
+    assert.ok(refused.error?.message);
+
+    const updated = [...initial, { transportUrl: `https://v3-cinemeta.strem.io:${httpsPort}/extra/manifest.json`, manifest: extra }];
+    const saved = JSON.parse(
+      (await httpsReq('POST', '/api/addonCollectionSet', { type: 'AddonCollectionSet', authKey, addons: updated })).body,
+    );
+    assert.equal(saved.result?.success, true);
+
+    const after = JSON.parse((await httpReq('GET', '/test/addons')).body);
+    assert.equal(after.length, 3);
+    assert.equal(after[2].manifest.id, 'org.velocine.test.extra');
+
+    const restored = JSON.parse(
+      (await httpsReq('POST', '/api/addonCollectionSet', { type: 'AddonCollectionSet', authKey, addons: initial })).body,
+    );
+    assert.equal(restored.result?.success, true);
+    assert.equal(JSON.parse((await httpsReq('GET', '/test/addons')).body).length, 2);
+  });
 });

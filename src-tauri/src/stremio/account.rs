@@ -52,6 +52,35 @@ pub fn addons(key: &str) -> Result<Vec<Addon>, String> {
     parse_addons(&res)
 }
 
+pub fn addons_raw(key: &str) -> Result<Vec<Value>, String> {
+    require_auth(key)?;
+    let body = json!({ "type": "AddonCollectionGet", "authKey": key, "update": true });
+    let res = http::post_json(
+        &format!("{STREMIO_API}addonCollectionGet"),
+        &body,
+        API_TIMEOUT,
+    )?;
+    parse_addons_raw(&res)
+}
+
+pub fn set_addons(key: &str, addons: &[Value]) -> Result<(), String> {
+    require_auth(key)?;
+    if addons.is_empty() {
+        return Err("Refusing to save an empty addon list.".to_string());
+    }
+    let body = json!({
+        "type": "AddonCollectionSet",
+        "authKey": key,
+        "addons": addons
+    });
+    let res = http::post_json(
+        &format!("{STREMIO_API}addonCollectionSet"),
+        &body,
+        API_TIMEOUT,
+    )?;
+    parse_set_addons(&res)
+}
+
 pub fn library(key: &str) -> Result<Vec<LibraryItem>, String> {
     require_auth(key)?;
     let body = json!({
@@ -112,6 +141,23 @@ pub fn parse_user_email(res: &Value) -> Result<Option<String>, String> {
 pub fn parse_addons(res: &Value) -> Result<Vec<Addon>, String> {
     let r = extract_result(res)?;
     Ok(addon::parse_collection(r))
+}
+
+pub fn parse_addons_raw(res: &Value) -> Result<Vec<Value>, String> {
+    let r = extract_result(res)?;
+    r.get("addons")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| "Stremio: missing addons list".to_string())
+}
+
+pub fn parse_set_addons(res: &Value) -> Result<(), String> {
+    let r = extract_result(res)?;
+    if r.get("success").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err("Stremio did not save the addon list.".to_string())
+    }
 }
 
 pub fn parse_library(res: &Value) -> Result<Vec<LibraryItem>, String> {
@@ -423,5 +469,22 @@ mod tests {
         assert!(parse_library_item(&json!({"error": {"message": "Denied"}})).is_err());
         assert_eq!(library_item("", "tt0013442").unwrap_err(), "Not signed in");
         assert_eq!(put_library_item("", json!({})).unwrap_err(), "Not signed in");
+    }
+
+    #[test]
+    fn parses_raw_addons_and_set_addons() {
+        let raw = parse_addons_raw(&json!({
+            "result": { "addons": [{"transportUrl": "https://a.example/manifest.json", "extra": 42}] }
+        }))
+        .expect("raw");
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0]["extra"], 42);
+        assert!(parse_addons_raw(&json!({"result": {}})).is_err());
+        assert!(parse_addons_raw(&json!({"error": {"message": "Denied"}})).is_err());
+
+        assert!(parse_set_addons(&json!({"result": {"success": true}})).is_ok());
+        assert!(parse_set_addons(&json!({"result": {"success": false}})).is_err());
+        assert!(parse_set_addons(&json!({"error": {"message": "Failed"}})).is_err());
+        assert!(set_addons("key", &[]).is_err());
     }
 }

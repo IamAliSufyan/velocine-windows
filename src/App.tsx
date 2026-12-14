@@ -13,6 +13,7 @@ import {
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
+  Puzzle,
   Search,
   Settings as Cog,
   Square,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-preact';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Addons } from './Addons';
 import * as api from './api';
 import { Calendar } from './Calendar';
 import type { LibraryActions } from './Card';
@@ -57,6 +59,7 @@ const TABS = [
   { name: 'library', label: 'Library', icon: LibraryIcon },
   { name: 'downloads', label: 'Downloads', icon: Download },
   { name: 'calendar', label: 'Calendar', icon: CalendarDays },
+  { name: 'addons', label: 'Addons', icon: Puzzle },
 ] as const;
 
 /** Browser shortcuts that make no sense in an app: reload, print, find, zoom and so on. */
@@ -322,6 +325,11 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
           e.preventDefault();
           return;
         }
+        if (e.key === '6') {
+          go({ name: 'addons' });
+          e.preventDefault();
+          return;
+        }
       }
       if (e.altKey && e.key === 'ArrowLeft') {
         step(-1);
@@ -365,7 +373,8 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
       if (playing) setPlaying(null);
       else step(e.button === 3 ? -1 : 1);
     };
-    const onMenu = (e: MouseEvent) => e.target instanceof HTMLInputElement || e.preventDefault();
+    const onMenu = (e: MouseEvent) =>
+      e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.preventDefault();
     addEventListener('keydown', onKey);
     addEventListener('mouseup', onMouse);
     addEventListener('contextmenu', onMenu);
@@ -916,6 +925,9 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
         {page.name === 'calendar' && (
           <Calendar onOpenTitle={openTitle} onOpenDiscover={() => go({ name: 'discover' })} />
         )}
+        {page.name === 'addons' && (
+          <Addons signedIn={signedIn} onSignIn={() => go({ name: 'signin' })} />
+        )}
         {page.name === 'search' && (
           <SearchPage
             query={page.query}
@@ -934,6 +946,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
             lib={lib}
             downloads={downloadsStore}
             onOpenDownloads={() => go({ name: 'downloads' })}
+            onOpenAddons={() => go({ name: 'addons' })}
             onLibraryChanged={refreshLibrary}
             onOpenTitle={(t) => openTitle(t)}
             onSearch={openSearch}

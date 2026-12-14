@@ -424,6 +424,7 @@ pub async fn match_local_files(app: AppHandle) -> Result<bool, String> {
         if todo.is_empty() {
             return Ok(false);
         }
+        let epoch = s.cache_epoch();
         let addons = s.addons()?;
         let mut found_any = false;
         for (key, guess) in todo {
@@ -436,7 +437,7 @@ pub async fn match_local_files(app: AppHandle) -> Result<bool, String> {
                 found_any = true;
             }
             if let Ok(value) = serde_json::to_value(&matched) {
-                let _ = s.store.put_cached(&key, &value, now());
+                let _ = s.put_cached_if_current(epoch, &key, &value);
             }
         }
         Ok(found_any)
@@ -612,6 +613,7 @@ pub(crate) fn find_file_match(app: &AppHandle, path: &Path) {
     let app = app.clone();
     std::thread::spawn(move || {
         let s = app.state::<State>();
+        let epoch = s.cache_epoch();
         if cached_match(&s, &guess).is_none()
             && let Ok(addons) = s.addons()
             && let Ok(found) = search_all_addons(&addons, &guess.title)
@@ -619,7 +621,7 @@ pub(crate) fn find_file_match(app: &AppHandle, path: &Path) {
             && let Ok(value) = serde_json::to_value(&title)
         {
             let _ = s.store.remember_titles(std::slice::from_ref(&title));
-            let _ = s.store.put_cached(&match_key(&guess), &value, now());
+            let _ = s.put_cached_if_current(epoch, &match_key(&guess), &value);
         }
         let _ = done.send(());
     });

@@ -87,12 +87,13 @@ export function TitlePage(props: {
   lib: LibraryActions;
   downloads: DownloadsStore;
   onOpenDownloads: () => void;
+  onOpenAddons?: () => void;
   onLibraryChanged: () => void;
   onOpenTitle: (t: api.Title) => void;
   onSearch: (query: string) => void;
   onPlaySource: (title: api.Title, videoId: string, displayName: string, source: StreamItem, fromStart?: boolean) => void;
 }) {
-  const { type, id, name, lib, downloads, onOpenDownloads, onLibraryChanged, onOpenTitle, onSearch, onPlaySource } = props;
+  const { type, id, name, lib, downloads, onOpenDownloads, onOpenAddons, onLibraryChanged, onOpenTitle, onSearch, onPlaySource } = props;
   const [detail, setDetail] = useState<api.TitleDetail | null>(null);
   const [state, setState] = useState<api.TitleState | null>(null);
   const [error, setError] = useState('');
@@ -914,9 +915,14 @@ export function TitlePage(props: {
                 <strong>None of your addons has a source for this</strong>
                 <p class="note">
                   {lib.signedIn
-                    ? 'Try another episode or check your installed addons in Stremio.'
+                    ? 'Try another episode or check your installed addons in Addons.'
                     : 'Sign in with your account to use your installed addons.'}
                 </p>
+                {lib.signedIn && onOpenAddons && (
+                  <button type="button" class="button small" onClick={onOpenAddons}>
+                    Open Addons
+                  </button>
+                )}
                 {!lib.signedIn && (
                   <button type="button" class="button primary small" onClick={lib.onSignIn}>
                     Sign in

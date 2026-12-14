@@ -26,7 +26,7 @@
 html, body, #root { height: 100%; }
 /* The window is see-through: the rail shows Windows 11's backdrop, the player shows the video. */
 body { background: transparent; color: var(--text-2); overflow: hidden; user-select: none; cursor: default; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -999,3 +999,66 @@ input.edit-row-name:focus { border-color: var(--accent); background: var(--surfa
 .pin.small { width: 120px; height: 40px; border-radius: 8px; font-size: 18px; }
 .profile-gate .error { min-height: 18px; color: var(--bad); }
 .gate-actions { display: flex; gap: 20px; }
+
+/* Addons */
+.addons-page { min-width: 0; max-width: 920px; }
+.addons-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 18px; margin-bottom: 18px; }
+.addons-head-info { flex: 1 1 240px; min-width: 0; display: grid; gap: 4px; }
+.addons-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
+.addons-list { display: grid; gap: 8px; }
+.addon-row {
+  display: flex; align-items: center; gap: 14px; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.addon-logo {
+  flex: 0 0 40px; width: 40px; height: 40px; border-radius: 8px;
+  object-fit: cover; border: 1px solid var(--line); background: var(--surface-hover);
+}
+.addon-logo-fallback { display: grid; place-items: center; color: var(--text-2); }
+.addon-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.addon-title-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.addon-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.addon-version { flex: none; font-size: 12px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.addon-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.addon-kinds { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--text-3); }
+.addon-actions { display: grid; grid-template-columns: repeat(4, 36px); align-items: center; gap: 2px; flex: none; }
+.addon-configure { grid-column: 3; }
+.addon-remove { grid-column: 4; }
+.addon-skel { pointer-events: none; }
+.addon-skel-title { width: 36%; height: 16px; }
+.addon-skel-line { width: 62%; height: 12px; margin-top: 4px; }
+.addon-dialog { width: min(520px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; overflow: hidden; }
+.addon-input {
+  width: 100%; min-height: 60px; max-height: 140px; padding: 10px 12px; resize: vertical;
+  border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--surface); font-weight: 400; font-size: 14px; line-height: 20px; color: var(--text); user-select: text;
+}
+.addon-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.addon-found {
+  display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.addon-dialog-list {
+  display: grid; gap: 4px; max-height: 300px; overflow-y: auto; padding: 2px;
+}
+.addon-check-row {
+  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.addon-check-row.is-installed { opacity: 0.65; }
+.addon-check-row input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.addon-check-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.addon-personal-note { font-size: 12px; line-height: 16px; color: var(--warn); }
+.addon-installed-tag {
+  flex: none; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line-strong); color: var(--text-3); font-size: 11px; line-height: 16px; font-weight: 600;
+}
+@media (hover: hover) {
+  .addon-row:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+  .addon-check-row:hover:not(.is-installed) { border-color: var(--line-strong); background: var(--surface-hover); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .addon-row, .addon-check-row { transition: none; }
+}
