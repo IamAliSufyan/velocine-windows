@@ -55,6 +55,7 @@ import { clock } from './shell';
 import { toast } from './Toast';
 
 const REST_AFTER = 2500;
+const CONTROLS_HEIGHT = 90;
 const FEEDBACK_MS = 900;
 const HOVER_DELAY_MS = 120;
 const SKIP = 10;
@@ -610,6 +611,15 @@ export function Player(props: {
     restTimer.current = window.setTimeout(() => setResting(true), REST_AFTER);
     return () => clearTimeout(restTimer.current);
   }, [keepShown]);
+
+  // Subtitles move up while the controls are on the picture. In their own panel they show the chosen height.
+  const barShown = (!resting || keepShown) && !mini && panel?.kind !== 'subtitles';
+  useEffect(() => {
+    if (!loaded) return;
+    const chosen = 100 - settings.subtitleHeight;
+    const aboveBar = Math.round(100 - (CONTROLS_HEIGHT / innerHeight) * 100);
+    void api.playerSet({ kind: 'subtitlePosition', value: barShown ? Math.min(chosen, aboveBar) : chosen });
+  }, [loaded, barShown, settings.subtitleHeight]);
 
   // Listen to player events once for the lifetime of the Player mount, and clean up on unmount.
   useEffect(() => {

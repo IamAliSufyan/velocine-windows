@@ -312,6 +312,14 @@ await step('seek picture', async () => {
   picture('25-seek-picture', '-Video');
   expect('the seek bar shows a picture', true);
 });
+await step('library and player downloads', async () => {
+  await page.key('d', 68);
+  await page.see('Added to Downloads');
+  await sleep(1500); // the first message goes away by itself
+  await page.key('d', 68);
+  await page.see('Already in Downloads');
+  expect('D downloads what plays', true);
+});
 await step('stats', async () => {
   await page.key('d', 68, CTRL + SHIFT);
   await until('the stats', () => page.run(`document.querySelector('.stats-card')?.innerText.includes('640')`));
@@ -373,6 +381,9 @@ const openSeries = async () => {
 const visible = () => execFileSync('pwsh', ['-NoProfile', '-Command', "@(Get-Process velocine-windows | Where-Object MainWindowHandle -ne 0).Count"]).toString().trim() !== '0';
 const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
 await step('download an episode', async () => {
+  await page.key('4', 52, CTRL);
+  await press('.downloads-page', 'Clear finished'); // the one from the player
+  await until('the empty downloads page', () => has('.downloads-page .empty'));
   await slow(true);
   await openSeries();
   await page.run(`document.querySelectorAll('.episode-hit')[1].click()`);
@@ -395,7 +406,8 @@ await step('download an episode', async () => {
   const size = statSync(join(import.meta.dirname, 'media/test-tracks.mkv')).size;
   const files = filesIn(folder);
   console.log(`files: ${files.map((f) => f.name).join(', ')}`);
-  expect('the downloaded file is complete', files.length === 1 && statSync(join(files[0].parentPath, files[0].name)).size === size);
+  const file = files.find((f) => f.name.includes('E02'));
+  expect('the downloaded file is complete', file && statSync(join(file.parentPath, file.name)).size === size);
   picture('33-download-done');
 });
 await step('play the downloaded file', async () => {
