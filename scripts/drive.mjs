@@ -76,8 +76,8 @@ async function open(...args) {
   return page;
 }
 
-function picture(name) {
-  execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'screenshot.ps1'), join(folder, `${name}.png`)], { stdio: 'inherit' });
+function picture(name, ...options) {
+  execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'screenshot.ps1'), join(folder, `${name}.png`), ...options], { stdio: 'inherit' });
   console.log(`picture: ${name}`);
 }
 
@@ -146,7 +146,7 @@ await page.close();
 page = await open(video);
 await until('the video', async () => (await page.seconds()) >= 2, 40);
 await page.wakeMouse();
-picture('09-video');
+picture('09-video', '-Video');
 const before = await page.seconds();
 await sleep(3000);
 expect('the video moves on', (await page.seconds()) > before);
@@ -162,9 +162,9 @@ await page.key(' ', 32);
 await page.key('f', 70);
 await sleep(1500);
 await page.wakeMouse();
-picture('10-full-screen');
+picture('10-full-screen', '-Video');
 await sleep(3500);
-picture('11-controls-hidden');
+picture('11-controls-hidden', '-Video');
 await page.key(...ESC);
 await sleep(800);
 expect('Esc leaves full screen first', await page.run(`!!document.querySelector('.player')`));

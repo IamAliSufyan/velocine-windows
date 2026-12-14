@@ -6,7 +6,7 @@ mod native {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, HWND_BOTTOM, SWP_NOACTIVATE, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+        WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -23,7 +23,8 @@ mod native {
             let error = |e: &dyn std::fmt::Display| format!("The video area couldn't be made ({e})");
             let owner = parent.hwnd().map_err(|e| error(&e))?;
             let size = parent.inner_size().map_err(|e| error(&e))?;
-            let style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | BLACK;
+            // Not WS_CLIPSIBLINGS: Windows would then leave out everything under the web page, which is all of it.
+            let style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | BLACK;
             // SAFETY: a system window class and a live parent window.
             let window = unsafe {
                 CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, style, 0, 0, 0, 0, Some(owner), None, None, None)
