@@ -292,7 +292,7 @@ kbd {
 }
 .panel-close:active:not(:disabled) { transform: scale(0.97); }
 .panel-close:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-.panel-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 10px 12px; scrollbar-width: thin; }
+.panel-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 10px 12px; }
 .panel-section { display: grid; gap: 3px; }
 .panel-divider { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .panel-section-title { padding: 4px 8px 2px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-3); }
@@ -410,7 +410,7 @@ kbd {
 .drawer-season-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .drawer-list {
   flex: 1; min-height: 0; display: grid; align-content: start; gap: 7px;
-  overflow-y: auto; overflow-x: hidden; padding-right: 3px; scrollbar-width: thin;
+  overflow-y: auto; overflow-x: hidden; padding-right: 3px;
 }
 .drawer-empty { display: grid; justify-items: start; gap: 6px; padding: 18px 8px; }
 .drawer-empty strong { color: var(--text); }
