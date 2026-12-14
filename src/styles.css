@@ -659,3 +659,84 @@ kbd {
 @media (max-width: 1100px) {
   .discover-body.with-preview { grid-template-columns: minmax(0,1fr) 270px; }
 }
+
+/* Downloads */
+.downloads-page { min-width: 0; max-width: 980px; }
+.dl-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 18px;
+  margin-bottom: 18px;
+}
+.dl-head-info { flex: 1 1 260px; min-width: 0; display: grid; gap: 4px; }
+.dl-summary { color: var(--text-2); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.dl-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; }
+.dl-list { display: grid; gap: 8px; }
+.dl-series-block { display: grid; gap: 6px; min-width: 0; }
+.dl-children {
+  display: grid; gap: 6px; padding-left: 24px; min-width: 0;
+  border-left: 1px solid var(--line); margin-left: 22px;
+}
+.dl-row {
+  display: flex; align-items: center; gap: 14px; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.dl-row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.dl-group-row { transition: transform 140ms var(--ease-out); }
+.dl-group-row:active:not(:has(.dl-actions:active)) { transform: scale(0.97); }
+.dl-child-row { padding: 9px 12px; }
+.dl-poster {
+  flex: 0 0 46px; width: 46px; height: 69px; border-radius: 6px;
+  object-fit: cover; border: 1px solid var(--line); background: var(--bg2);
+}
+.dl-poster-missing { display: grid; place-items: center; color: var(--text-3); }
+.dl-meta { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.dl-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dl-chevron { flex: none; display: grid; place-items: center; color: var(--text-3); }
+.dl-title {
+  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text);
+}
+.dl-sub {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; line-height: 18px; color: var(--text-2);
+}
+.dl-stats {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 18px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.dl-stats.is-failed { color: var(--bad); }
+.dl-error {
+  font-size: 12px; line-height: 17px; color: var(--bad);
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.dl-bar {
+  position: relative; width: 100%; height: 4px; margin-top: 4px; overflow: hidden;
+  border-radius: 999px; background: var(--surface-hover);
+}
+.dl-bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.dl-bar.paused .dl-bar-fill, .dl-bar.queued .dl-bar-fill { opacity: 0.55; }
+.dl-bar.failed .dl-bar-fill { background: var(--bad); opacity: 0.65; }
+.dl-bar.unknown .dl-bar-unknown-fill {
+  width: 100%; height: 100%; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent), transparent 65%);
+}
+.dl-bar.unknown.paused .dl-bar-unknown-fill, .dl-bar.unknown.queued .dl-bar-unknown-fill { opacity: 0.5; }
+.dl-bar.unknown.failed .dl-bar-unknown-fill { background: color-mix(in srgb, var(--bad), transparent 55%); }
+.dl-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.dl-actions .button.small { margin-right: 2px; }
+.dl-skeleton-row { pointer-events: none; }
+.dl-skel-title { width: 42%; height: 16px; }
+.dl-skel-line { width: 65%; height: 12px; margin-top: 4px; }
+.dl-remove-dialog { width: min(500px, 100%); }
+.dl-remove-dialog h2 { overflow-wrap: anywhere; }
+.dl-remove-actions { flex-wrap: wrap; }
+@media (hover: hover) {
+  .dl-row:hover { border-color: var(--line-strong); background: var(--surface-hover); }
+}
+@media (max-width: 700px) {
+  .dl-children { padding-left: 14px; margin-left: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-group-row { transition: none; }
+  .dl-group-row:active { transform: none; }
+}
