@@ -638,6 +638,10 @@ kbd {
   .episode-thumb { flex-basis: 150px; width: 150px; height: 84px; }
   .discover-body.with-preview { grid-template-columns: minmax(0,1fr) 320px; }
 }
+@media (max-width: 1000px) {
+  .episode-thumb { flex-basis: 96px; width: 96px; height: 54px; }.episode-date, .episode-actions button:first-child { display: none; }
+  .episode-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+}
 @media (max-width: 820px) {
   .page { padding-right: 20px; padding-left: 20px; }
   .home-page.has-hero { margin-right: -20px; margin-left: -20px; }

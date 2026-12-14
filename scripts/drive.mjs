@@ -2,6 +2,7 @@
 // Usage: node drive.mjs <app.exe> <folder for the pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const [exe, folder] = process.argv.slice(2);
@@ -352,6 +353,97 @@ await step('next episode', async () => {
   expect('the next episode starts by itself', true);
   await page.key(...ESC);
 });
+await page.key('1', 49, CTRL);
+await page.home();
+
+// 6. Downloads: one episode, a season, the close question and the tray. Slow mode keeps a download running long enough to see.
+const slow = (on) => fetch(`http://127.0.0.1:11470/test/slow?on=${on ? 1 : 0}`, { method: 'POST' });
+const button = (scope, text) => `[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b) => b.innerText.trim() === ${JSON.stringify(text)} && !b.disabled)`;
+const press = async (scope, text, seconds) => {
+  await until(`the button ${text}`, () => page.run(`!!${button(scope, text)}`), seconds);
+  await page.run(`${button(scope, text)}.click()`);
+};
+const openSeries = async () => {
+  await page.key('k', 75, CTRL);
+  await page.type('test series 1');
+  await until('the series in the search', () => page.run(`document.querySelector('[role="option"][aria-selected="true"]')?.innerText.includes('Test Series 1')`));
+  await page.key('Enter', 13);
+  await until('the episodes', () => page.run(`document.querySelectorAll('.episode-hit').length >= 6`));
+};
+const visible = () => execFileSync('pwsh', ['-NoProfile', '-Command', "@(Get-Process velocine-windows | Where-Object MainWindowHandle -ne 0).Count"]).toString().trim() !== '0';
+const filesIn = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+await step('download an episode', async () => {
+  await slow(true);
+  await openSeries();
+  await page.run(`document.querySelectorAll('.episode-hit')[1].click()`);
+  await until('the sources', () => page.run(`document.querySelector('.sources-panel, aside')?.innerText.includes('E2') && document.querySelectorAll('.dl-source-btn').length >= 10`));
+  await page.click('.dl-source-btn');
+  await until('the progress on the source', () => has('.dl-source-active'));
+  await sleep(3000);
+  picture('31-download-source');
+  await page.key('4', 52, CTRL);
+  await until('the downloads', () => has('.dl-group-row'));
+  await page.click('.dl-group-row');
+  await press('.dl-child-row', 'Pause');
+  await until('the pause', () => has('.dl-child-row.dl-state-paused'));
+  picture('32-download-paused');
+  await press('.dl-child-row', 'Resume');
+  await until('the download to go on', () => has('.dl-child-row.dl-state-running'));
+  await slow(false);
+  await until('the download to finish', () => has('.dl-child-row.dl-state-done'), 60);
+  const folder = await page.run(`document.querySelector('.dl-folder').title`);
+  const size = statSync(join(import.meta.dirname, 'media/test-tracks.mkv')).size;
+  const files = filesIn(folder);
+  console.log(`files: ${files.map((f) => f.name).join(', ')}`);
+  expect('the downloaded file is complete', files.length === 1 && statSync(join(files[0].parentPath, files[0].name)).size === size);
+  picture('33-download-done');
+});
+await step('play the downloaded file', async () => {
+  await press('.dl-child-row', 'Play');
+  await playing('E2');
+  await until('the picture', async () => (await page.seconds()) >= 2);
+  await page.wakeMouse();
+  picture('34-downloaded-video', '-Video');
+  await page.key(...ESC);
+  await until('the end of the player', async () => !(await has('.player')));
+  expect('a downloaded file plays', true);
+});
+await step('download a season', async () => {
+  await slow(true);
+  await openSeries();
+  await page.run(`document.querySelectorAll('.season-tabs button')[1].click()`);
+  await press('.dl-season-actions', 'Download season 2');
+  await until('the season question', () => has('.dl-season-dialog'), 40);
+  picture('35-season');
+  await page.click('.dl-season-dialog .button.primary');
+  await page.key('4', 52, CTRL);
+  await until('the running downloads', () => has('.dl-group-row .dl-bar'));
+  await sleep(2000);
+  picture('36-season-downloads');
+  expect('a season is added to the downloads', true);
+});
+await step('close question and tray', async () => {
+  await page.click('.caption .close');
+  await until('the close question', () => has('.dl-close-dialog'));
+  picture('37-close-question');
+  await press('.dl-close-dialog', 'Keep downloading in the tray');
+  await until('the window to go away', () => !visible());
+  picture('38-tray');
+  await sleep(3000);
+  expect('it goes on in the tray', await page.run('true'));
+  spawn(exe, [], { stdio: 'inherit' });
+  await until('the window to come back', visible);
+  await slow(false);
+  await page.key('4', 52, CTRL);
+  await until('every download to finish', () => page.run(`!!document.querySelector('.dl-group-row') && !document.querySelector('.dl-group-row .dl-bar.running, .dl-group-row .dl-bar.queued, .dl-group-row .dl-bar.paused')`), 120);
+  picture('39-all-finished');
+  expect('the downloads finish after the tray', true);
+});
+// Nothing may be left for the memory measurement.
+await slow(false);
+await page.key('4', 52, CTRL);
+await press('.downloads-page', 'Clear finished', 60);
+await until('the empty downloads page', () => has('.downloads-page .empty'));
 await page.key('1', 49, CTRL);
 await page.home();
 await page.close();
