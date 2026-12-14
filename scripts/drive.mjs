@@ -288,7 +288,13 @@ async function step(name, run) {
     failed.push(name);
     console.log(`Failed step "${name}": ${e.message}`);
     console.log(await page.run(`window.__TAURI_INTERNALS__.invoke('downloads').then((d) => 'downloads: ' + JSON.stringify(d.items.map((i) => [i.episodeName, i.state, i.error])))`).catch(String));
+    console.log(await page.run(`window.__TAURI_INTERNALS__.invoke('player_stats').then((s) => 'player: ' + JSON.stringify(s))`).catch(String));
     picture(`failed-${name.replaceAll(' ', '-')}`);
+    // An open player would fail the next step too.
+    for (let i = 0; i < 4 && (await has('.player').catch(() => false)); i++) {
+      await page.key(...ESC);
+      await sleep(700);
+    }
   }
 }
 

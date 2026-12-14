@@ -1033,10 +1033,12 @@ export function Player(props: {
         return;
       }
 
-      if (k === 'Enter' && segment && !showUpNextCard && !panel && !drawer && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+      // The button itself, as it is only there while there is something to skip.
+      const skip = document.querySelector<HTMLElement>('.skip-segment');
+      if (k === 'Enter' && skip && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
         e.preventDefault();
         e.stopPropagation();
-        skipSegment();
+        skip.click();
         return;
       }
 
