@@ -170,7 +170,7 @@ describe('test-server', () => {
     const col = JSON.parse((await httpsReq('POST', '/api/addonCollectionGet', { type: 'AddonCollectionGet', authKey, update: true })).body);
     assert.equal(col.result.addons.length, 2);
     assert.equal(col.result.addons[0].manifest.catalogs.length, 2);
-    assert.deepEqual(col.result.addons[1].manifest.resources, ['stream']);
+    assert.deepEqual(col.result.addons[1].manifest.resources, ['stream', 'subtitles']);
 
     const manifest = JSON.parse((await httpsReq('GET', '/manifest.json', undefined, 'v3-cinemeta.strem.io')).body);
     assert.equal(manifest.name, 'Test Catalog');

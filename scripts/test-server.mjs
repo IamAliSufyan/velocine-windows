@@ -18,8 +18,14 @@ if (!pfxPath || pfxPass === undefined) {
 
 const httpsPort = Number(httpsArg ?? 443);
 const httpPort = Number(httpArg ?? 11470);
-const videoPath = resolve(import.meta.dirname, 'media/test-pattern.mp4');
-const videoSize = statSync(videoPath).size;
+const media = (name) => {
+  const file = resolve(import.meta.dirname, 'media', name);
+  return { name, file, size: statSync(file).size, type: name.endsWith('.mkv') ? 'video/x-matroska' : 'video/mp4' };
+};
+const pattern = media('test-pattern.mp4');
+// 330 s with two sound tracks, two subtitle tracks and three chapters.
+const tracks = media('test-tracks.mkv');
+let slow = false; // POST /test/slow?on=1: videos arrive at 20 KB/s, so a download can be watched, paused and left running
 
 const httpsOrigin = (host) => (httpsPort === 443 ? `https://${host}` : `https://${host}:${httpsPort}`);
 const CINEMETA = httpsOrigin('v3-cinemeta.strem.io');
@@ -289,7 +295,7 @@ const sourceManifest = {
   description: 'Local test stream sources for automated checks',
   types: ['movie', 'series'],
   idPrefixes: ['tt'],
-  resources: ['stream'],
+  resources: ['stream', 'subtitles'],
   catalogs: [],
 };
 
@@ -318,7 +324,7 @@ function makeSources(videoId) {
       behaviorHints: { bingeGroup: `test-sources|${q}|${direct ? 'direct' : 'peer'}` },
     };
     if (direct) {
-      out.push({ ...base, url: `${STREAM_BASE}/direct/test-pattern.mp4` });
+      out.push({ ...base, url: `${STREAM_BASE}/direct/${videoId.includes(':') ? tracks.name : pattern.name}` });
     } else {
       const hash = Buffer.from(`${videoId}:${i}`).toString('hex').padEnd(40, 'a').slice(0, 40);
       const entry = { ...base, infoHash: hash };
@@ -570,6 +576,9 @@ async function handleHttps(req, res) {
     const item = type === 'movie' ? movieById.get(id) : type === 'series' ? seriesById.get(id) : null;
     if (item) return sendJson(res, 200, { meta: item });
   }
+  if (/^\/sources\/subtitles\/.+\.json$/.test(path)) {
+    return sendJson(res, 200, { subtitles: [{ id: 'test-fr', lang: 'fre', url: `${STREAM_BASE}/direct/subtitles.srt` }] });
+  }
   if ((m = path.match(/^\/sources\/stream\/([^/]+)\/([^/]+)\.json$/))) {
     const type = decode(m[1]);
     const id = decode(m[2]);
@@ -582,21 +591,34 @@ async function handleHttps(req, res) {
   return notFound(req, res);
 }
 
-function serveVideo(req, res) {
+async function send(stream, res) {
+  if (!slow) return stream.pipe(res);
+  stream.on('error', () => res.destroy());
+  for await (const chunk of stream) {
+    for (let at = 0; at < chunk.length; at += 5000) {
+      if (res.destroyed) return stream.destroy();
+      res.write(chunk.subarray(at, at + 5000));
+      if (slow) await new Promise((ok) => setTimeout(ok, 250));
+    }
+  }
+  res.end();
+}
+
+function serveVideo(video, req, res) {
   const range = req.headers.range;
   const head = req.method === 'HEAD';
   if (!range) {
     res.writeHead(200, {
-      'Content-Type': 'video/mp4',
-      'Content-Length': videoSize,
+      'Content-Type': video.type,
+      'Content-Length': video.size,
       'Accept-Ranges': 'bytes',
     });
     if (head) return res.end();
-    return createReadStream(videoPath).pipe(res);
+    return send(createReadStream(video.file), res);
   }
   const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
   if (!m || (!m[1] && !m[2])) {
-    res.writeHead(416, { 'Content-Range': `bytes */${videoSize}` });
+    res.writeHead(416, { 'Content-Range': `bytes */${video.size}` });
     return res.end();
   }
   let start;
@@ -604,28 +626,30 @@ function serveVideo(req, res) {
   if (!m[1]) {
     const suffix = Number(m[2]);
     if (suffix <= 0) {
-      res.writeHead(416, { 'Content-Range': `bytes */${videoSize}` });
+      res.writeHead(416, { 'Content-Range': `bytes */${video.size}` });
       return res.end();
     }
-    start = Math.max(0, videoSize - suffix);
-    end = videoSize - 1;
+    start = Math.max(0, video.size - suffix);
+    end = video.size - 1;
   } else {
     start = Number(m[1]);
-    end = m[2] ? Math.min(Number(m[2]), videoSize - 1) : videoSize - 1;
+    end = m[2] ? Math.min(Number(m[2]), video.size - 1) : video.size - 1;
   }
-  if (start >= videoSize || start > end) {
-    res.writeHead(416, { 'Content-Range': `bytes */${videoSize}` });
+  if (start >= video.size || start > end) {
+    res.writeHead(416, { 'Content-Range': `bytes */${video.size}` });
     return res.end();
   }
   res.writeHead(206, {
-    'Content-Type': 'video/mp4',
+    'Content-Type': video.type,
     'Accept-Ranges': 'bytes',
-    'Content-Range': `bytes ${start}-${end}/${videoSize}`,
+    'Content-Range': `bytes ${start}-${end}/${video.size}`,
     'Content-Length': end - start + 1,
   });
   if (head) return res.end();
-  createReadStream(videoPath, { start, end }).pipe(res);
+  send(createReadStream(video.file, { start, end }), res);
 }
+
+const srtTime = (t) => `00:${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')},000`;
 
 async function handleHttp(req, res) {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -645,11 +669,20 @@ async function handleHttp(req, res) {
     return sendJson(res, 200, {
       infoHash: m[1].toLowerCase(),
       guessedFileIdx: 0,
-      files: [{ name: 'test-pattern.mp4', path: 'test-pattern.mp4', length: videoSize }],
+      files: [{ name: pattern.name, path: pattern.name, length: pattern.size }],
     });
   }
-  if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/direct/test-pattern.mp4' || /^\/[0-9a-fA-F]+\/\d+$/.test(path))) {
-    return serveVideo(req, res);
+  if (req.method === 'POST' && path === '/test/slow') {
+    slow = new URL(req.url, 'http://127.0.0.1').searchParams.get('on') === '1';
+    return sendJson(res, 200, { slow });
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (path === `/direct/${tracks.name}`) return serveVideo(tracks, req, res);
+    if (path === `/direct/${pattern.name}` || /^\/[0-9a-fA-F]+\/\d+$/.test(path)) return serveVideo(pattern, req, res);
+  }
+  if (req.method === 'GET' && path === '/direct/subtitles.srt') {
+    res.writeHead(200, { 'Content-Type': 'application/x-subrip' });
+    return res.end(Array.from({ length: 66 }, (_, n) => `${n + 1}\n${srtTime(n * 5)} --> ${srtTime(n * 5 + 4)}\nAddon line ${n + 1}\n`).join('\n'));
   }
   return notFound(req, res);
 }
