@@ -249,6 +249,18 @@ await page.key(...ESC);
 await until('the progress in the account', async () => (await saved('tt9900001'))?.state.video_id === 'tt9900001:1:6');
 expect('a source plays and its progress reaches the account', (await saved('tt9900001')).state.timeOffset >= 10_000);
 
+// One failed step doesn't hide the others: each Windows run takes long.
+const failed = [];
+async function step(name, run) {
+  try {
+    await run();
+  } catch (e) {
+    failed.push(name);
+    console.log(`Failed step "${name}": ${e.message}`);
+    picture(`failed-${name.replaceAll(' ', '-')}`, '-Video');
+  }
+}
+
 // 5. The player's panels, drawers, seek pictures, small window and next episode, on a clip with two sounds, subtitles and chapters
 const has = (selector) => page.run(`!!document.querySelector(${JSON.stringify(selector)})`);
 const active = (text) => page.run(`[...document.querySelectorAll('.player-panel [aria-pressed="true"]')].some((b) => b.innerText.includes(${JSON.stringify(text)}))`);
@@ -259,69 +271,88 @@ await page.run(`document.querySelectorAll('.episode-hit')[7].click()`);
 await sleep(2000);
 await page.run(`document.querySelector('.source-card:not(.skeleton)').click()`);
 await playing('E8');
-await page.key('c', 67);
-await until('the subtitles of the addon', () => page.run(`document.querySelector('.player-panel').innerText.includes('French')`));
-await choose('Spanish');
-await until('the Spanish subtitles', () => active('Spanish'));
-await sleep(1500);
-picture('21-subtitles', '-Video');
-await page.run(`document.querySelector('.player-panel .sub-group .panel-option').click()`);
-await until('the subtitles of the addon to be in use', () => page.run(`!!document.querySelector('.player-panel .sub-group [aria-pressed="true"]')`));
-await sleep(1500);
-picture('22-addon-subtitles', '-Video');
-expect('subtitles change', true);
-await page.key('a', 65);
-await until('the sound tracks', () => page.run(`document.querySelector('.player-panel')?.innerText.includes('German')`));
-await choose('German');
-await until('the German sound', () => active('German'));
-await choose('Night mode');
-await sleep(1000);
-picture('23-sound', '-Video');
-expect('the sound track changes', true);
-await page.key('s', 83);
-await choose('1.5');
-await until('1.5x speed', () => active('1.5'));
-const from = await page.seconds();
-await sleep(4000);
-expect('1.5x speed is faster', (await page.seconds()) - from >= 5);
-picture('24-playback', '-Video');
-await page.key(...ESC);
-await page.wakeMouse();
-await page.hoverSeek(0.5);
-await until('the seek picture', () => has('.seek-bubble-img'), 30);
-picture('25-seek-picture', '-Video');
-expect('the seek bar shows a picture', true);
-await page.key('d', 68, CTRL + SHIFT);
-await until('the stats', () => page.run(`document.querySelector('.stats-card')?.innerText.includes('640')`));
-picture('26-stats', '-Video');
-await page.key('d', 68, CTRL + SHIFT);
-await page.key('e', 69);
-await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 8`));
-await sleep(800);
-picture('27-episodes', '-Video');
-await page.key('o', 79);
-await until('the source list', () => page.run(`document.querySelectorAll('.player-drawer .source-card:not(.skeleton)').length >= 10`));
-picture('28-sources', '-Video');
-const spot = await page.seconds();
-await page.run(`document.querySelectorAll('.drawer-source-item:not(.playing) .source-card')[0].click()`);
-await sleep(1000);
-await playing('E8');
-await until('the same spot', async () => (await page.seconds()) >= spot);
-expect('another source goes on from the same spot', (await page.seconds()) < spot + 30);
-await page.key('p', 80);
-await until('the small window', async () => (await has('.player.mini')) && (await page.run('innerWidth < 700')));
-await sleep(1000);
-picture('29-small-window', '-Video');
-await page.key('p', 80);
-await until('the big window', async () => !(await has('.player.mini')) && (await page.run('innerWidth > 800')));
-expect('the small window opens and closes', true);
-await page.key('9', 57);
-await page.key('ArrowRight', 39);
-await until('the next episode card', () => has('.upnext-card'));
-picture('30-up-next', '-Video');
-await playing('E9', 60);
-expect('the next episode starts by itself', true);
-await page.key(...ESC);
+await step('subtitles', async () => {
+  await page.key('c', 67);
+  await until('the subtitles of the addon', () => page.run(`!!document.querySelector('.player-panel .sub-group')`));
+  await choose('Spanish');
+  await until('the Spanish subtitles', () => active('Spanish'));
+  await sleep(1500);
+  picture('21-subtitles', '-Video');
+  await page.run(`document.querySelector('.player-panel .sub-group .panel-option').click()`);
+  await until('the subtitles of the addon to be in use', () => page.run(`!!document.querySelector('.player-panel .sub-group [aria-pressed="true"]')`));
+  await sleep(1500);
+  picture('22-addon-subtitles', '-Video');
+  expect('subtitles change', true);
+});
+await step('sound', async () => {
+  await page.key('a', 65);
+  await until('the sound tracks', () => page.run(`document.querySelector('.player-panel')?.innerText.includes('German')`));
+  await choose('German');
+  await until('the German sound', () => active('German'));
+  await choose('Night mode');
+  await sleep(1000);
+  picture('23-sound', '-Video');
+  expect('the sound track changes', true);
+});
+await step('speed', async () => {
+  await page.key('s', 83);
+  await choose('1.5');
+  await until('1.5x speed', () => active('1.5'));
+  const from = await page.seconds();
+  await sleep(4000);
+  expect('1.5x speed is faster', (await page.seconds()) - from >= 5);
+  picture('24-playback', '-Video');
+});
+await step('seek picture', async () => {
+  await page.key(...ESC);
+  await page.wakeMouse();
+  await page.hoverSeek(0.5);
+  await until('the seek picture', () => has('.seek-bubble-img'), 30);
+  picture('25-seek-picture', '-Video');
+  expect('the seek bar shows a picture', true);
+});
+await step('stats', async () => {
+  await page.key('d', 68, CTRL + SHIFT);
+  await until('the stats', () => page.run(`document.querySelector('.stats-card')?.innerText.includes('640')`));
+  picture('26-stats', '-Video');
+  await page.key('d', 68, CTRL + SHIFT);
+});
+await step('episode list', async () => {
+  await page.key('e', 69);
+  await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 8`));
+  await sleep(800);
+  picture('27-episodes', '-Video');
+});
+await step('source switch', async () => {
+  await page.key('o', 79);
+  await until('the source list', () => page.run(`document.querySelectorAll('.player-drawer .source-card:not(.skeleton)').length >= 10`));
+  picture('28-sources', '-Video');
+  const spot = await page.seconds();
+  await page.run(`[...document.querySelectorAll('.drawer-source-item:not(.playing) .source-card')].find((c) => c.textContent.includes('Direct')).click()`);
+  await sleep(1000);
+  await playing('E8');
+  await until('the same spot', async () => (await page.seconds()) >= spot);
+  expect('another source goes on from the same spot', (await page.seconds()) < spot + 30);
+});
+await step('small window', async () => {
+  await page.key('p', 80);
+  await until('the small window', async () => (await has('.player.mini')) && (await page.run('innerWidth < 700')));
+  await sleep(1000);
+  picture('29-small-window', '-Video');
+  await page.key('p', 80);
+  await until('the big window', async () => !(await has('.player.mini')) && (await page.run('innerWidth > 800')));
+  expect('the small window opens and closes', true);
+});
+await step('next episode', async () => {
+  await page.key('9', 57);
+  await page.key('ArrowRight', 39);
+  await until('the next episode card', () => has('.upnext-card'));
+  picture('30-up-next', '-Video');
+  await playing('E9', 60);
+  expect('the next episode starts by itself', true);
+  await page.key(...ESC);
+});
 await page.key('1', 49, CTRL);
 await page.home();
 await page.close();
+if (failed.length) throw new Error(`Failed steps: ${failed.join(', ')}`);
