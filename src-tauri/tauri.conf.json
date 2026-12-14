@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "velocine-windows",
+  "productName": "Velocine",
   "version": "0.1.0",
   "identifier": "io.github.iamalisufyan.velocine.windows",
   "build": {
@@ -12,24 +12,40 @@
   "app": {
     "windows": [
       {
-        "title": "velocine-windows",
-        "width": 800,
-        "height": 600
+        "title": "Velocine",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 560,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "windowEffects": {
+          "effects": [
+            "tabbedDark"
+          ]
+        }
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: https: http:; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Velocine",
+    "shortDescription": "A desktop app for Stremio accounts",
+    "licenseFile": "../LICENSE"
   }
 }

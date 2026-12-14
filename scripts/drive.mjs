@@ -1,0 +1,171 @@
+// Uses the installed app the way a person would, through WebView2's debug port, and takes a picture of each step.
+// Usage: node drive.mjs <app.exe> <folder for the pictures>
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { join, resolve } from 'node:path';
+
+const [exe, folder] = process.argv.slice(2);
+const PORT = 9222;
+const video = resolve(import.meta.dirname, 'media/test-pattern.mp4');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(what, check, seconds = 20) {
+  const end = Date.now() + seconds * 1000;
+  for (;;) {
+    const value = await Promise.resolve().then(check).catch(() => false);
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await sleep(200);
+  }
+}
+
+async function open(...args) {
+  const app = spawn(exe, args, {
+    stdio: 'inherit',
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+  });
+  const target = await until('the page', async () => {
+    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+    return targets.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
+  }, 60);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = no; });
+  const waiting = new Map();
+  let id = 0;
+  socket.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    waiting.get(m.id)?.(m);
+    waiting.delete(m.id);
+  };
+  const send = (method, params = {}) => new Promise((ok, no) => {
+    waiting.set(++id, (m) => (m.error ? no(new Error(m.error.message)) : ok(m.result)));
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const page = {
+    async run(code) {
+      const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+      return r.result.value;
+    },
+    see: (text, seconds) => until(`"${text}"`, () => page.run(`document.body.innerText.includes(${JSON.stringify(text)})`), seconds),
+    async key(key, code, modifiers = 0) {
+      const k = { key, windowsVirtualKeyCode: code, modifiers };
+      await send('Input.dispatchKeyEvent', { type: key === ' ' ? 'keyDown' : 'rawKeyDown', ...k });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
+    },
+    type: (text) => send('Input.insertText', { text }),
+    click: (selector) => page.run(`document.querySelector(${JSON.stringify(selector)}).click()`),
+    clickText: (text) => page.run(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(text)}).click()`),
+    async wakeMouse() {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 300 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 620, y: 310 });
+      await sleep(300);
+    },
+    seconds: () => page.run(`(() => { const [m, s] = document.querySelector('.player time').innerText.split(' / ')[0].split(':'); return m * 60 + +s; })()`),
+    async close() {
+      const ended = once(app, 'exit');
+      await page.run(`document.querySelector('.caption .close').click()`);
+      await Promise.race([ended, sleep(10_000).then(() => { throw new Error('The app did not close'); })]);
+      await sleep(1500);
+    },
+  };
+  return page;
+}
+
+function picture(name) {
+  execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'screenshot.ps1'), join(folder, `${name}.png`)], { stdio: 'inherit' });
+  console.log(`picture: ${name}`);
+}
+
+function expect(what, ok) {
+  if (!ok) throw new Error(`Failed: ${what}`);
+  console.log(`ok: ${what}`);
+}
+
+const CTRL = 2;
+const ALT = 1;
+const ESC = ['Escape', 27];
+const HOME = 'Continue watching and';
+
+// 1. First start, the palette, a title, settings
+let page = await open();
+await page.see('Sign in to Stremio');
+await until('a link code', () => page.run(`/^[A-Z0-9]{4,}$/i.test(document.querySelector('.code').innerText)`)).catch((e) => console.log(`note: ${e.message}`));
+await sleep(1500);
+picture('01-sign-in');
+await page.clickText('Continue offline');
+await page.see(HOME);
+picture('02-home');
+
+await page.key('k', 75, CTRL);
+await page.type('nosferatu');
+await page.see('From your addons', 25);
+await sleep(2000);
+picture('03-search');
+await page.key('Enter', 13);
+await until('the title', () => page.run(`!!document.querySelector('.title-text .facts')`));
+await sleep(2500);
+picture('04-title');
+await page.key('ArrowLeft', 37, ALT);
+await page.see(HOME);
+expect('Alt+Left goes back', true);
+
+await page.key('k', 75, CTRL);
+await page.type('>theme');
+await page.see('Theme: OLED Black');
+picture('05-commands');
+await page.key(...ESC);
+await page.key(',', 188, CTRL);
+await page.see('Streaming server');
+picture('06-settings');
+await page.click('[aria-label="Collapse the side bar"]');
+await page.clickText('OLED Black');
+await sleep(400);
+picture('07-oled-narrow');
+await page.clickText('Stremio');
+await page.click('[aria-label="Expand the side bar"]');
+await page.click('[aria-label="Maximize"]');
+await until('the maximized window', () => page.run(`!!document.querySelector('[aria-label="Restore"]')`));
+await sleep(500);
+picture('08-maximized');
+await page.click('[aria-label="Restore"]');
+await page.close();
+
+// 2. A video given on the command line
+page = await open(video);
+await until('the video', async () => (await page.seconds()) >= 2, 40);
+await page.wakeMouse();
+picture('09-video');
+const before = await page.seconds();
+await sleep(3000);
+expect('the video moves on', (await page.seconds()) > before);
+await page.key(' ', 32);
+await until('the pause', () => page.run(`!!document.querySelector('[aria-label="Play"]')`));
+const paused = await page.seconds();
+await sleep(2000);
+expect('Space pauses it', (await page.seconds()) === paused);
+await page.key('ArrowRight', 39);
+await until('the jump', async () => (await page.seconds()) >= paused + 8);
+expect('Right skips ahead', true);
+await page.key(' ', 32);
+await page.key('f', 70);
+await sleep(1500);
+await page.wakeMouse();
+picture('10-full-screen');
+await sleep(3500);
+picture('11-controls-hidden');
+await page.key(...ESC);
+await sleep(800);
+expect('Esc leaves full screen first', await page.run(`!!document.querySelector('.player')`));
+await page.key(...ESC);
+await page.see(HOME);
+picture('12-after-video');
+
+// 3. A second start hands its video to the app that is open
+spawn(exe, [video], { stdio: 'inherit' });
+await until('the second video', async () => (await page.seconds()) >= 1, 30);
+expect('a second start plays in the open app', true);
+await page.key(...ESC);
+await page.see(HOME);
+await page.close();
+expect('the app closes', true);

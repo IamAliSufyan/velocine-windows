@@ -1,0 +1,282 @@
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_CACHE_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const SCHEMA_VERSION: i64 = 1;
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(db_err)?;
+        Self::init(conn, now_ms())
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(db_err)?;
+        Self::init(conn, now_ms())
+    }
+
+    fn init(conn: Connection, now_ms: i64) -> Result<Self, String> {
+        conn.execute_batch("PRAGMA journal_mode = WAL;")
+            .map_err(db_err)?;
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(db_err)?;
+
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS cache (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    saved_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS prefs (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS recent (
+                    query TEXT PRIMARY KEY,
+                    used_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 1;",
+            )
+            .map_err(db_err)?;
+        }
+
+        let cutoff = now_ms.saturating_sub(MAX_CACHE_AGE_MS);
+        conn.execute("DELETE FROM cache WHERE saved_at < ?1", params![cutoff])
+            .map_err(db_err)?;
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    pub fn get_cached(&self, key: &str, max_age_ms: i64, now_ms: i64) -> Option<Value> {
+        let conn = self.conn.lock().ok()?;
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT value, saved_at FROM cache WHERE key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()?;
+        let (raw, saved_at) = row?;
+        if now_ms.saturating_sub(saved_at) > max_age_ms {
+            return None;
+        }
+        serde_json::from_str(&raw).ok()
+    }
+
+    pub fn get_stale(&self, key: &str) -> Option<Value> {
+        let conn = self.conn.lock().ok()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM cache WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()?;
+        serde_json::from_str(&raw?).ok()
+    }
+
+    pub fn put_cached(&self, key: &str, value: &Value, now_ms: i64) -> Result<(), String> {
+        let raw = serde_json::to_string(value).map_err(|_| "Failed to encode JSON".to_string())?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO cache (key, value, saved_at) VALUES (?1, ?2, ?3)",
+            params![key, raw, now_ms],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn clear_cache(&self) -> Result<u64, String> {
+        let conn = self.lock()?;
+        let freed = cache_size_bytes(&conn);
+        conn.execute("DELETE FROM cache", []).map_err(db_err)?;
+        Ok(freed)
+    }
+
+    pub fn size_bytes(&self) -> u64 {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        cache_size_bytes(&conn)
+    }
+
+    pub fn get_pref(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT value FROM prefs WHERE key = ?1",
+            params![key],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()?
+    }
+
+    pub fn set_pref(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO prefs (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    pub fn all_prefs(&self) -> BTreeMap<String, String> {
+        let Ok(conn) = self.conn.lock() else {
+            return BTreeMap::new();
+        };
+        let Ok(mut stmt) = conn.prepare("SELECT key, value FROM prefs") else {
+            return BTreeMap::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        else {
+            return BTreeMap::new();
+        };
+        rows.flatten().collect()
+    }
+
+    pub fn recent_searches(&self, limit: usize) -> Vec<String> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) =
+            conn.prepare("SELECT query FROM recent ORDER BY used_at DESC LIMIT ?1")
+        else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        rows.flatten().collect()
+    }
+
+    pub fn add_recent_search(&self, query: &str, now_ms: i64) -> Result<(), String> {
+        let q = query.trim();
+        if q.chars().count() < 2 {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        // Case-insensitive deduplication before inserting the latest spelling.
+        conn.execute(
+            "DELETE FROM recent WHERE LOWER(query) = LOWER(?1)",
+            params![q],
+        )
+        .map_err(db_err)?;
+        conn.execute(
+            "INSERT INTO recent (query, used_at) VALUES (?1, ?2)",
+            params![q, now_ms],
+        )
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "Store lock poisoned".to_string())
+    }
+}
+
+fn cache_size_bytes(conn: &Connection) -> u64 {
+    conn.query_row(
+        "SELECT COALESCE(SUM(LENGTH(CAST(key AS BLOB)) + LENGTH(CAST(value AS BLOB))), 0) FROM cache",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n.max(0) as u64)
+    .unwrap_or(0)
+}
+
+fn db_err(err: rusqlite::Error) -> String {
+    format!("Database error: {err}")
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cache_expiry_and_stale_read() {
+        let store = Store::open_in_memory().expect("open");
+        let val = json!({"name": "Nosferatu", "year": 1922});
+        store.put_cached("meta:tt0013442", &val, 1_000).expect("put");
+
+        assert_eq!(store.get_cached("meta:tt0013442", 500, 1_400), Some(val.clone()));
+        assert_eq!(store.get_cached("meta:tt0013442", 500, 1_501), None);
+        assert_eq!(store.get_stale("meta:tt0013442"), Some(val));
+    }
+
+    #[test]
+    fn clear_cache_keeps_prefs_and_recent() {
+        let store = Store::open_in_memory().expect("open");
+        store
+            .put_cached("k1", &json!({"title": "Carmencita"}), 100)
+            .expect("put");
+        store.set_pref("server", "http://192.0.2.5:11470/").expect("pref");
+        store.add_recent_search("Nosferatu", 100).expect("recent");
+
+        let before = store.size_bytes();
+        assert!(before > 0);
+
+        let freed = store.clear_cache().expect("clear");
+        assert_eq!(freed, before);
+        assert_eq!(store.size_bytes(), 0);
+        assert!(store.get_stale("k1").is_none());
+
+        assert_eq!(
+            store.get_pref("server").as_deref(),
+            Some("http://192.0.2.5:11470/")
+        );
+        assert_eq!(store.all_prefs().len(), 1);
+        assert_eq!(store.recent_searches(5), vec!["Nosferatu"]);
+    }
+
+    #[test]
+    fn reopening_file_keeps_data_and_prunes_old_cache() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("store.db");
+        let now = now_ms();
+
+        {
+            let store = Store::open(&path).expect("open 1");
+            store.set_pref("theme", "dark").expect("pref");
+            store.add_recent_search("Carmencita", now).expect("recent");
+            store
+                .put_cached("fresh", &json!({"name": "Nosferatu"}), now)
+                .expect("fresh");
+            store
+                .put_cached("expired", &json!({"name": "Old"}), now - MAX_CACHE_AGE_MS - 1_000)
+                .expect("expired");
+        }
+
+        let reopened = Store::open(&path).expect("open 2");
+        assert_eq!(reopened.get_pref("theme").as_deref(), Some("dark"));
+        assert_eq!(reopened.recent_searches(5), vec!["Carmencita"]);
+        assert!(reopened.get_stale("fresh").is_some());
+        assert!(reopened.get_stale("expired").is_none());
+    }
+}

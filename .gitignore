@@ -31,3 +31,4 @@ docs/PLAN.md
 vendor/
 *.pfx
 .env*
+proof/
