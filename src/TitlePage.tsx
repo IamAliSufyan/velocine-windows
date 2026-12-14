@@ -861,7 +861,7 @@ function EpisodeRow(props: {
   );
 }
 
-function SourceCard({ source, onPlay }: { source: StreamItem; onPlay: () => void }) {
+export function SourceCard({ source, onPlay }: { source: StreamItem; onPlay: () => void }) {
   const { facts } = source;
   const qualityText =
     facts.resolution ||

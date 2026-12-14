@@ -48,6 +48,7 @@ interface Playback {
   key: string;
   name: string;
   startPlay: () => Promise<void>;
+  what?: { title: api.Title; videoId: string; source: api.StreamItem };
 }
 
 export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }) {
@@ -285,12 +286,20 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   );
 
   const playSource = useCallback(
-    (title: api.Title, videoId: string, displayName: string, source: api.StreamItem, fromStart = false) => {
+    (
+      title: api.Title,
+      videoId: string,
+      displayName: string,
+      source: api.StreamItem,
+      fromStart = false,
+      opts?: { startMs?: number },
+    ) => {
       const key = `source:${++playSeq.current}:${videoId}`;
       setPlaying({
         key,
         name: displayName,
-        startPlay: () => api.playSource(title, videoId, displayName, source, fromStart),
+        startPlay: () => api.playSource(title, videoId, displayName, source, fromStart, opts?.startMs),
+        what: { title, videoId, source },
       });
     },
     [],
@@ -393,9 +402,14 @@ export function App({ start, backdrop }: { start: api.Start; backdrop: boolean }
   if (playing) {
     return (
       <Player
-        key={playing.key}
+        playKey={playing.key}
         name={playing.name}
         startPlay={playing.startPlay}
+        what={playing.what}
+        autoNext={prefs.autoNext !== 'no'}
+        onPlay={(title, videoId, name, source, opts) =>
+          playSource(title, videoId, name, source, false, opts)
+        }
         onClose={() => {
           setPlaying(null);
           refreshLibrary();
