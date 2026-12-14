@@ -37,6 +37,10 @@ pub struct Facts {
     pub heavy: bool,
 }
 
+fn default_file_idx() -> i32 {
+    -1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamItem {
@@ -44,11 +48,15 @@ pub struct StreamItem {
     pub title: Option<String>,
     pub url: Option<String>,
     pub info_hash: Option<String>,
+    #[serde(default = "default_file_idx")]
     pub file_idx: i32,
+    #[serde(default)]
     pub sources: Vec<String>,
+    #[serde(default)]
     pub request_headers: BTreeMap<String, String>,
     pub addon_name: String,
     pub binge_group: Option<String>,
+    #[serde(default)]
     pub facts: Facts,
 }
 
@@ -61,6 +69,7 @@ pub struct Playable {
     pub create_body: Option<Value>,
 }
 
+#[allow(dead_code)] // the player and downloads use it next
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subtitle {
@@ -123,10 +132,6 @@ impl StreamItem {
         self.url.is_some() || self.info_hash.is_some()
     }
 
-    pub fn is_direct(&self) -> bool {
-        self.url.is_some() && self.info_hash.is_none()
-    }
-
     pub(crate) fn full_text(&self) -> String {
         format!(
             "{}\n{}",
@@ -137,11 +142,6 @@ impl StreamItem {
 }
 
 impl Facts {
-    pub fn parse(text: &str) -> Self {
-        let (lines, chips) = parse_lines_and_chips(text);
-        Self::from_parts(lines, chips, text)
-    }
-
     fn from_stream(name: Option<&str>, title: Option<&str>) -> Self {
         let (lines, chips) = parse_lines_and_chips(title.unwrap_or(""));
         let combined = format!("{}\n{}", name.unwrap_or(""), title.unwrap_or(""));
@@ -327,6 +327,7 @@ fn fetch_streams(
 }
 
 /// Fetches subtitles for a video from one addon.
+#[allow(dead_code)] // the player and downloads use it next
 pub fn subtitles(
     addon: &Addon,
     kind: &str,
@@ -343,6 +344,7 @@ pub fn subtitles(
     Ok(parse_subtitles(&res))
 }
 
+#[allow(dead_code)] // the player and downloads use it next
 pub fn parse_subtitles(res: &Value) -> Vec<Subtitle> {
     res.get("subtitles")
         .and_then(Value::as_array)
@@ -633,17 +635,17 @@ mod tests {
 
     #[test]
     fn emoji_facts_become_chips_and_plain_text_stays_lines() {
-        let f = Facts::parse("Nosferatu 1922 1080p BluRay\n👤 149 💾 1.41 GB ⚙️ YTS");
+        let f = Facts::from_stream(None, Some("Nosferatu 1922 1080p BluRay\n👤 149 💾 1.41 GB ⚙️ YTS"));
         assert_eq!(f.lines, vec!["Nosferatu 1922 1080p BluRay"]);
         assert_eq!(f.chips.len(), 3);
         assert_eq!(f.chips[0], Chip { kind: "seeders".into(), text: "149".into() });
         assert_eq!(f.chips[1], Chip { kind: "size".into(), text: "1.41 GB".into() });
         assert_eq!(f.chips[2], Chip { kind: "source".into(), text: "YTS".into() });
 
-        let lang = Facts::parse("🌐 English / Italian 🔊 5.1");
+        let lang = Facts::from_stream(None, Some("🌐 English / Italian 🔊 5.1"));
         assert_eq!(lang.chips[0], Chip { kind: "language".into(), text: "English / Italian".into() });
         assert_eq!(lang.chips[1], Chip { kind: "audio".into(), text: "5.1".into() });
-        assert!(Facts::parse("").lines.is_empty());
+        assert!(Facts::from_stream(None, Some("")).lines.is_empty());
     }
 
     #[test]
@@ -667,7 +669,7 @@ mod tests {
         assert_eq!(heavy.facts.size_gb, Some(42.0));
         assert_eq!(heavy.facts.seeders, Some(10));
         assert!(heavy.facts.heavy);
-        assert!(!heavy.is_direct());
+        assert!(heavy.url.is_none());
 
         let direct = StreamItem::parse(
             &json!({
@@ -677,13 +679,13 @@ mod tests {
             }),
             "DirectAddon",
         );
-        assert!(direct.is_direct());
+        assert!(direct.url.is_some() && direct.info_hash.is_none());
         assert_eq!(direct.facts.quality, 3);
         assert_eq!(direct.facts.resolution.as_deref(), Some("1080p"));
         assert_eq!(direct.facts.channels.as_deref(), Some("5.1"));
         assert!(direct.facts.heavy);
 
-        let small = Facts::parse("Name 720p\n800 MB");
+        let small = Facts::from_stream(None, Some("Name 720p\n800 MB"));
         assert_eq!(small.seeders, None);
         assert!((small.size_gb.unwrap_or(0.0) - 800.0 / 1024.0).abs() < 1e-9);
         assert_eq!(small.quality, 2);

@@ -1,12 +1,6 @@
-use std::collections::HashSet;
-
 use super::library::LibraryItem;
 use super::meta::{MetaDetail, Video};
 use super::streams::StreamItem;
-
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
 
 /// A series' episodes in watching order: season 1 first, specials (season 0) last.
 pub fn episodes(detail: &MetaDetail) -> Vec<Video> {
@@ -59,6 +53,7 @@ pub fn initial_season(detail: &MetaDetail, item: Option<&LibraryItem>) -> i32 {
 }
 
 /// The episode after video_id; None after the last regular episode (specials are not "next").
+#[allow(dead_code)] // the player and downloads use it next
 pub fn after(detail: &MetaDetail, video_id: &str) -> Option<Video> {
     let list = episodes(detail);
     let pos = list.iter().position(|v| v.id == video_id)?;
@@ -71,6 +66,7 @@ pub fn after(detail: &MetaDetail, video_id: &str) -> Option<Video> {
 }
 
 /// The next episode's source most like `was`: same bingeGroup, then same addon+name, then same addon, then first.
+#[allow(dead_code)] // the player and downloads use it next
 pub fn same_kind<'a>(was: &StreamItem, list: &'a [StreamItem]) -> Option<&'a StreamItem> {
     if list.is_empty() {
         return None;
@@ -90,37 +86,6 @@ pub fn same_kind<'a>(was: &StreamItem, list: &'a [StreamItem]) -> Option<&'a Str
         return Some(found);
     }
     list.first()
-}
-
-/// Index of the first episode in season_episodes not in watched_ids.
-pub fn first_unwatched(season_episodes: &[Video], watched_ids: &HashSet<String>) -> Option<usize> {
-    season_episodes
-        .iter()
-        .position(|v| !watched_ids.contains(&v.id))
-}
-
-/// Locale-independent human date ("2011-12-11T00:00:00.000Z" -> "Dec 11, 2011"); None when empty.
-pub fn format_date(iso: Option<&str>) -> Option<String> {
-    let s = iso?.trim();
-    if s.is_empty() {
-        return None;
-    }
-    if s.len() < 10 {
-        return Some(s.to_string());
-    }
-    let b = s.as_bytes();
-    if b[4] == b'-' && b[7] == b'-' {
-        let year: Option<i32> = s.get(0..4).and_then(|x| x.parse().ok());
-        let month: Option<usize> = s.get(5..7).and_then(|x| x.parse().ok());
-        let day: Option<u32> = s.get(8..10).and_then(|x| x.parse().ok());
-        if let (Some(y), Some(m), Some(d)) = (year, month, day)
-            && (1..=12).contains(&m)
-            && (1..=31).contains(&d)
-        {
-            return Some(format!("{} {d}, {y}", MONTHS[m - 1]));
-        }
-    }
-    s.get(0..10).map(String::from)
 }
 
 #[cfg(test)]
@@ -198,22 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn initial_season_first_unwatched_and_format_date() {
+    fn seasons_and_initial_season() {
         let show = sample_show();
         assert_eq!(seasons(&show), vec![1, 2, 0]);
         assert_eq!(initial_season(&show, None), 1);
         assert_eq!(initial_season(&show, Some(&lib("tt9:2:1", 5000.0))), 2);
-
-        assert_eq!(format_date(Some("2011-12-11T00:00:00.000Z")).as_deref(), Some("Dec 11, 2011"));
-        assert_eq!(format_date(Some("1922-01-05")).as_deref(), Some("Jan 5, 1922"));
-        assert!(format_date(None).is_none());
-        assert!(format_date(Some("")).is_none());
-
-        let s1 = vec![
-            Video { id: "tt9:1:1".into(), season: 1, episode: 1, ..Video::default() },
-            Video { id: "tt9:1:2".into(), season: 1, episode: 2, ..Video::default() },
-        ];
-        assert_eq!(first_unwatched(&s1, &HashSet::from(["tt9:1:1".into()])), Some(1));
-        assert_eq!(first_unwatched(&s1, &HashSet::from(["tt9:1:1".into(), "tt9:1:2".into()])), None);
     }
 }

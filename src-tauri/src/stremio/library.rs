@@ -68,7 +68,7 @@ pub fn continue_watching(library: &[LibraryItem], max: usize) -> Vec<LibraryItem
         .filter(|i| i.time_offset > 0.0 && (!i.removed || i.temp))
         .cloned()
         .collect();
-    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    out.sort_by_key(|a| std::cmp::Reverse(a.mtime));
     out.truncate(max);
     out
 }

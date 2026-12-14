@@ -18,8 +18,8 @@ pub struct Row {
 }
 
 /// Fetches every listable catalog (no required extra) at once, keeping addon and catalog order.
-/// Failed or empty catalogs are left out.
-pub fn home(addons: &[Addon]) -> Vec<Row> {
+/// Failed or empty catalogs are left out; errors only when every catalog failed.
+pub fn home(addons: &[Addon]) -> Result<Vec<Row>, String> {
     home_with(addons, |a, c, timeout| {
         let url = addon::catalog_url(a, c, None);
         let res = http::get_json(&url, timeout)?;
@@ -27,7 +27,7 @@ pub fn home(addons: &[Addon]) -> Vec<Row> {
     })
 }
 
-fn home_with<F>(addons: &[Addon], fetch: F) -> Vec<Row>
+fn home_with<F>(addons: &[Addon], fetch: F) -> Result<Vec<Row>, String>
 where
     F: Fn(&Addon, &Catalog, Duration) -> Result<Vec<MetaItem>, String> + Sync,
 {
@@ -41,26 +41,32 @@ where
         })
         .collect();
     if targets.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
-    let answers: Vec<Option<Vec<MetaItem>>> = std::thread::scope(|scope| {
+    let answers: Vec<Result<Vec<MetaItem>, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = targets
             .iter()
             .map(|&(a, c)| {
                 let fetch = &fetch;
-                scope.spawn(move || fetch(a, c, CATALOG_TIMEOUT).ok())
+                scope.spawn(move || fetch(a, c, CATALOG_TIMEOUT))
             })
             .collect();
         handles
             .into_iter()
-            .map(|h| h.join().ok().flatten())
+            .map(|h| h.join().unwrap_or_else(|_| Err("Request failed".to_string())))
             .collect()
     });
 
+    if let Some(err) = answers.iter().find_map(|a| a.as_ref().err())
+        && answers.iter().all(Result::is_err)
+    {
+        return Err(err.clone());
+    }
+
     let mut rows = Vec::new();
     for ((_, cat), items) in targets.into_iter().zip(answers) {
-        if let Some(items) = items
+        if let Ok(items) = items
             && !items.is_empty()
         {
             rows.push(Row {
@@ -69,7 +75,7 @@ where
             });
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// Builds the Stremio Discover catalog URL with optional genre and skip offset.
@@ -165,7 +171,8 @@ mod tests {
                 ]);
             }
             Ok(Vec::new())
-        });
+        })
+        .expect("rows");
 
         let asked = asked.lock().unwrap();
         assert!(!asked.iter().any(|id| id == "search"));
@@ -173,6 +180,9 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Good · Movies");
         assert_eq!(rows[0].items.len(), 2);
+
+        let all_failed = home_with(&sample_addons(), |_, _, _| Err("offline".to_string()));
+        assert_eq!(all_failed, Err("offline".to_string()));
     }
 
     #[test]

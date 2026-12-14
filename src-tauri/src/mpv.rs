@@ -3,6 +3,7 @@
 //! The DLL is loaded when the first video opens, not at start, so an idle app doesn't pay for it.
 //! Every video gets a new player; closing the video destroys it.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::sync::Arc;
@@ -184,9 +185,20 @@ impl Player {
         Ok(player)
     }
 
-    pub fn open(&self, source: &str) -> Result<(), String> {
+    pub fn open(
+        &self,
+        source: &str,
+        start_seconds: Option<f64>,
+        headers: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
         if !is_web_address(source) && !Path::new(source).is_file() {
             return Err("This video can't be opened".into());
+        }
+        if let Some(seconds) = start_seconds.filter(|s| s.is_finite() && *s > 0.0) {
+            self.core.command(&["set", "start", &seconds.to_string()])?;
+        }
+        for line in header_lines(headers) {
+            self.core.command(&["change-list", "http-header-fields", "append", &line])?;
         }
         self.core.command(&["loadfile", source])
     }
@@ -224,6 +236,20 @@ impl Drop for Player {
 pub fn is_web_address(source: &str) -> bool {
     let lower = source.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Drops headers whose name or value holds control characters so addons cannot inject extra headers.
+pub(crate) fn header_lines(headers: &BTreeMap<String, String>) -> Vec<String> {
+    headers
+        .iter()
+        .filter(|(name, value)| {
+            !name.is_empty()
+                && !name.contains(':')
+                && !name.chars().any(char::is_control)
+                && !value.chars().any(char::is_control)
+        })
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect()
 }
 
 fn watch(core: &Core, on_event: impl Fn(PlayerEvent)) {
@@ -320,5 +346,22 @@ mod tests {
     #[test]
     fn a_missing_dll_is_an_error_not_a_crash() {
         assert!(Player::new(Path::new("/nowhere/libmpv-2.dll"), 0, |_| {}).is_err());
+    }
+
+    #[test]
+    fn header_lines_skips_control_characters_and_bad_names() {
+        let headers = BTreeMap::from([
+            ("Referer".into(), "https://example.com/nosferatu".into()),
+            ("User-Agent".into(), "Velocine/1.0".into()),
+            ("X-Crlf".into(), "ok\r\nCookie: secret".into()),
+            ("Bad\nName".into(), "value".into()),
+            ("X-Null".into(), "a\0b".into()),
+            ("Bad:Name".into(), "value".into()),
+            (String::new(), "empty".into()),
+        ]);
+        assert_eq!(
+            header_lines(&headers),
+            vec!["Referer: https://example.com/nosferatu", "User-Agent: Velocine/1.0"]
+        );
     }
 }

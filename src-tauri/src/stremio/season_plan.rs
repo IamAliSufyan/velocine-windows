@@ -1,3 +1,5 @@
+#![allow(dead_code)] // the player and downloads use it next
+
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -223,14 +225,16 @@ mod tests {
 
     #[test]
     fn only_this_seasons_released_episodes_in_order() {
-        let mut detail = MetaDetail::default();
-        detail.videos = vec![
-            ep(1, 3, Some("2099-01-01")),
-            ep(1, 2, None),
-            ep(2, 1, Some("2020-01-01")),
-            ep(1, 1, Some("2020-01-01T00:00:00.000Z")),
-            ep(1, 4, Some("nonsense")),
-        ];
+        let detail = MetaDetail {
+            videos: vec![
+                ep(1, 3, Some("2099-01-01")),
+                ep(1, 2, None),
+                ep(2, 1, Some("2020-01-01")),
+                ep(1, 1, Some("2020-01-01T00:00:00.000Z")),
+                ep(1, 4, Some("nonsense")),
+            ],
+            ..MetaDetail::default()
+        };
         let got: Vec<i32> = released(&detail, 1, NOW).into_iter().map(|v| v.episode).collect();
         assert_eq!(got, vec![1, 2, 4]);
     }

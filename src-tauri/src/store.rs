@@ -108,16 +108,26 @@ impl Store {
         Ok(())
     }
 
+    /// Replaces a cached value without changing when it was saved.
+    pub fn update_cached(&self, key: &str, value: &Value) -> Result<(), String> {
+        let raw = serde_json::to_string(value).map_err(|_| "Failed to encode JSON".to_string())?;
+        let conn = self.lock()?;
+        conn.execute("UPDATE cache SET value = ?2 WHERE key = ?1", params![key, raw])
+            .map_err(db_err)?;
+        Ok(())
+    }
+
     /// Keeps what addons said about titles, so the library can be filtered by genre, year and rating.
     pub fn remember_titles(&self, titles: &[MetaItem]) -> Result<(), String> {
-        let mut conn = self.conn.lock().map_err(db_err)?;
+        let mut conn = self.lock()?;
         let change = conn.transaction().map_err(db_err)?;
         {
             let mut put = change
                 .prepare_cached("INSERT INTO titles (id, value) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET value = excluded.value")
                 .map_err(db_err)?;
             for t in titles.iter().filter(|t| !t.id.is_empty()) {
-                put.execute(params![t.id, serde_json::to_string(t).map_err(db_err)?]).map_err(db_err)?;
+                let raw = serde_json::to_string(t).map_err(|_| "Failed to encode JSON".to_string())?;
+                put.execute(params![t.id, raw]).map_err(db_err)?;
             }
         }
         change.commit().map_err(db_err)
@@ -260,6 +270,20 @@ mod tests {
         assert_eq!(store.get_cached("meta:tt0013442", 500, 1_400), Some(val.clone()));
         assert_eq!(store.get_cached("meta:tt0013442", 500, 1_501), None);
         assert_eq!(store.get_stale("meta:tt0013442"), Some(val));
+    }
+
+    #[test]
+    fn update_cached_keeps_original_saved_at() {
+        let store = Store::open_in_memory().expect("open");
+        store.put_cached("library", &json!([{"id": "tt0013442"}]), 1_000).expect("put");
+        let updated = json!([{"id": "tt0013442", "name": "Nosferatu"}]);
+        store.update_cached("library", &updated).expect("update");
+        assert_eq!(store.get_cached("library", 500, 1_400), Some(updated.clone()));
+        assert_eq!(store.get_cached("library", 500, 1_600), None);
+        assert_eq!(store.get_stale("library"), Some(updated));
+
+        store.update_cached("missing", &json!({"name": "Carmencita"})).expect("noop");
+        assert!(store.get_stale("missing").is_none());
     }
 
     #[test]

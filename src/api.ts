@@ -1,4 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
+import type { StreamItem } from './sources';
+
+export type { StreamItem } from './sources';
 
 /** A title as an addon or the library describes it. */
 export interface Title {
@@ -13,6 +16,89 @@ export interface Title {
   imdbRating?: string | null;
   runtime?: string | null;
   genres?: string[];
+}
+
+export interface Video {
+  id: string;
+  title: string | null;
+  season: number;
+  episode: number;
+  released: string | null;
+  overview: string | null;
+  thumbnail: string | null;
+}
+
+export interface TitleDetail extends Title {
+  videos: Video[];
+  cast: string[];
+  trailer: string | null;
+}
+
+export interface Row {
+  title: string;
+  items: Title[];
+}
+
+export interface ContinueCard {
+  title: Title;
+  subtitle: string | null;
+  image: string | null;
+  progress: number;
+  videoId: string | null;
+}
+
+export interface CatalogInfo {
+  addon: number;
+  addonName: string;
+  type: string;
+  id: string;
+  name: string;
+  genres: string[];
+  genreRequired: boolean;
+}
+
+export interface LibraryEntry extends Title {
+  progress: number;
+  watched: boolean;
+  mtime: number;
+}
+
+export interface TitleState {
+  inLibrary: boolean;
+  watched: boolean;
+  watchedIds: string[];
+  nextId: string | null;
+  season: number;
+  seasons: number[];
+  offsetMs: number;
+  durationMs: number;
+  videoId: string | null;
+}
+
+export type LibraryEdit =
+  | { kind: 'added' | 'watched'; value: boolean }
+  | { kind: 'clearProgress' }
+  | { kind: 'episodes'; ids: string[]; value: boolean };
+
+export interface Streams {
+  items: StreamItem[];
+  done: boolean;
+}
+
+export interface Guess {
+  title: string;
+  year: string | null;
+  season: number | null;
+  episode: number | null;
+}
+
+export interface LocalEntry {
+  path: string;
+  name: string;
+  size: number;
+  modifiedMs: number;
+  guess: Guess;
+  title: Title | null;
 }
 
 export interface Start {
@@ -45,11 +131,30 @@ export const checkLinkCode = (code: string) => invoke<boolean>('check_link_code'
 export const signOut = () => invoke<void>('sign_out');
 export const accountEmail = () => invoke<string | null>('account_email');
 
+export const homeRows = () => invoke<Row[]>('home_rows');
+export const continueWatching = () => invoke<ContinueCard[]>('continue_watching');
+export const catalogs = () => invoke<CatalogInfo[]>('catalogs');
+export const discover = (addon: number, type: string, id: string, genre: string | null = null, skip = 0) => invoke<Title[]>('discover', { addon, kind: type, id, genre, skip });
+export const libraryItems = () => invoke<LibraryEntry[]>('library_items');
+export const refreshLibraryFacts = () => invoke<boolean>('refresh_library_facts');
+export const getTitle = (type: string, id: string) => invoke<TitleDetail>('get_title', { kind: type, id });
+export const titleState = (type: string, id: string) => invoke<TitleState>('title_state', { kind: type, id });
+export const editLibrary = (titles: Title[], edit: LibraryEdit) => invoke<void>('edit_library', { titles, edit });
+export const similarTitles = (title: Title) => invoke<Title[]>('similar_titles', { title });
+export const loadStreams = (type: string, videoId: string, onUpdate: (s: Streams) => void) => invoke<void>('load_streams', { kind: type, videoId, onUpdate: new Channel<Streams>(onUpdate) });
+
 export const searchLibrary = (query: string) => invoke<Title[]>('search_library', { query });
 export const searchAddons = (query: string) => invoke<Title[]>('search_addons', { query });
 export const recentSearches = () => invoke<string[]>('recent_searches');
 export const addRecentSearch = (query: string) => invoke<void>('add_recent_search', { query });
-export const getTitle = (type: string, id: string) => invoke<Title>('get_title', { kind: type, id });
+
+export const localFolders = () => invoke<string[]>('local_folders');
+export const addLocalFolder = () => invoke<string | null>('add_local_folder');
+export const removeLocalFolder = (path: string) => invoke<void>('remove_local_folder', { path });
+export const localFiles = () => invoke<LocalEntry[]>('local_files');
+export const matchLocalFiles = () => invoke<boolean>('match_local_files');
+export const revealLocal = (path: string) => invoke<void>('reveal_local', { path });
+export const recycleLocal = (paths: string[]) => invoke<void>('recycle_local', { paths });
 
 export const serverOnline = () => invoke<boolean>('server_online');
 /** Resolves to the address as saved. */
@@ -59,6 +164,8 @@ export const clearCache = () => invoke<void>('clear_cache');
 
 /** Plays the file the app was opened with. */
 export const playFile = () => invoke<void>('play_file');
+export const playSource = (title: Title, videoId: string, name: string, source: StreamItem, fromStart = false) => invoke<void>('play_source', { title, videoId, name, source, fromStart });
+export const playLocal = (path: string) => invoke<void>('play_local', { path });
 export const closePlayer = () => invoke<void>('close_player');
 export const togglePause = () => invoke<void>('toggle_pause');
 export const seekBy = (seconds: number) => invoke<void>('seek_by', { seconds });

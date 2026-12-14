@@ -1,49 +1,118 @@
-//! Everything the page may ask for. src/api.ts holds the same list for the page's side.
+//! Account, settings, and video playback commands. Browsing lives in browse.rs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::json;
+use serde_json::{Value, json};
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::mpv::Player;
+use crate::mpv::{Player, PlayerEvent};
 use crate::store::Store;
 use crate::stremio::account::{self, LinkCode};
 use crate::stremio::addon::{self, Addon};
 use crate::stremio::library::LibraryItem;
-use crate::stremio::meta::MetaItem;
-use crate::stremio::{search, server, url_encode};
+use crate::stremio::meta::{self, MetaDetail, MetaItem};
+use crate::stremio::streams::{self, StreamItem};
+use crate::stremio::{progress, server};
 use crate::video_window::VideoWindow;
 use crate::{http, secret};
 
 /// The addon Stremio itself gives to people without an account.
 const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
-const ADDON_TIMEOUT: Duration = Duration::from_secs(6);
-const MINUTE: i64 = 60_000;
-const DAY: i64 = 24 * 60 * MINUTE;
+pub(crate) const ADDON_TIMEOUT: Duration = Duration::from_secs(6);
+pub(crate) const MINUTE: i64 = 60_000;
+pub(crate) const DAY: i64 = 24 * 60 * MINUTE;
+
+const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
+const SAVE_EVERY_S: u64 = 120;
+const MIN_SAVE_POSITION_S: u64 = 10;
+
+pub(crate) struct Playing {
+    pub(crate) player: Player,
+    pub(crate) window: VideoWindow,
+    pub(crate) session: Option<Session>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Session {
+    pub(crate) title: MetaItem,
+    pub(crate) video_id: String,
+    pub(crate) seen: Arc<Mutex<Seen>>,
+}
+
+impl Session {
+    pub(crate) fn new(title: MetaItem, video_id: String) -> Self {
+        Self { title, video_id, seen: Arc::new(Mutex::new(Seen::default())) }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) position_s: u64,
+    pub(crate) duration_s: u64,
+    pub(crate) watched_s: u64,
+}
+
+impl Seen {
+    /// Updates position and duration from a player event. True when progress should be saved.
+    pub(crate) fn on_event(&mut self, event: &PlayerEvent) -> bool {
+        match *event {
+            PlayerEvent::Time(t) => {
+                let step = t.saturating_sub(self.position_s);
+                if matches!(step, 1 | 2) {
+                    self.watched_s += step;
+                }
+                self.position_s = t;
+                self.watched_s >= SAVE_EVERY_S
+            }
+            PlayerEvent::Duration(d) => {
+                self.duration_s = d;
+                false
+            }
+            PlayerEvent::Paused(true) => true,
+            _ => false,
+        }
+    }
+
+    /// Takes the snapshot to save and resets watched_s, or None when not worth saving yet.
+    pub(crate) fn take_save(&mut self) -> Option<(u64, u64, u64)> {
+        if self.position_s <= MIN_SAVE_POSITION_S || self.duration_s == 0 {
+            return None;
+        }
+        let watched = std::mem::take(&mut self.watched_s);
+        Some((self.position_s, self.duration_s, watched))
+    }
+}
 
 pub struct State {
-    store: Store,
+    pub(crate) store: Store,
     key: Mutex<Option<String>>,
     file: Mutex<Option<PathBuf>>,
-    playing: Mutex<Option<(Player, VideoWindow)>>,
+    playing: Mutex<Option<Playing>>,
+    pub(crate) library_write: Mutex<()>,
 }
 
 /// A panic elsewhere must not lock the user out, so a poisoned lock is used as it is.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl State {
     pub fn new(store: Store, key: Option<String>, file: Option<PathBuf>) -> Self {
-        State { store, key: Mutex::new(key), file: Mutex::new(file), playing: Mutex::new(None) }
+        State {
+            store,
+            key: Mutex::new(key),
+            file: Mutex::new(file),
+            playing: Mutex::new(None),
+            library_write: Mutex::new(()),
+        }
     }
 
-    fn key(&self) -> Option<String> {
+    pub(crate) fn key(&self) -> Option<String> {
         lock(&self.key).clone()
     }
 
@@ -52,7 +121,7 @@ impl State {
     }
 
     /// The saved answer while it is fresh, else a new one, else the old one when there is no internet.
-    fn cached<T: Serialize + DeserializeOwned>(
+    pub(crate) fn cached<T: Serialize + DeserializeOwned>(
         &self,
         name: &str,
         max_age: i64,
@@ -76,7 +145,7 @@ impl State {
         }
     }
 
-    fn addons(&self) -> Result<Vec<Addon>, String> {
+    pub(crate) fn addons(&self) -> Result<Vec<Addon>, String> {
         self.cached("addons", 60 * MINUTE, || match self.key() {
             Some(key) => account::addons(&key),
             None => {
@@ -86,9 +155,42 @@ impl State {
         })
     }
 
-    fn library(&self) -> Result<Vec<LibraryItem>, String> {
+    pub(crate) fn library(&self) -> Result<Vec<LibraryItem>, String> {
         let Some(key) = self.key() else { return Ok(Vec::new()) };
         self.cached("library", 10 * MINUTE, || account::library(&key))
+    }
+
+    pub(crate) fn meta_detail(&self, kind: &str, id: &str) -> Result<MetaDetail, String> {
+        self.cached(&format!("meta:{kind}:{id}"), DAY, || {
+            let detail = meta::fetch(&self.addons()?, kind, id)?;
+            let _ = self.store.remember_titles(std::slice::from_ref(&detail.item));
+            Ok(detail)
+        })
+    }
+
+    pub(crate) fn update_library_cache(&self, updated: LibraryItem) {
+        let Some(mut list) = self
+            .store
+            .get_stale("library")
+            .and_then(|v| serde_json::from_value::<Vec<LibraryItem>>(v).ok())
+        else {
+            return;
+        };
+        replace_library_item(&mut list, updated);
+        if let Ok(value) = serde_json::to_value(&list) {
+            let _ = self.store.update_cached("library", &value);
+        }
+    }
+
+    pub(crate) fn saved_folders(&self) -> Vec<PathBuf> {
+        self.store
+            .get_pref("folders")
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .collect()
     }
 
     /// Takes a new sign-in, or none. What was saved for the old account goes away.
@@ -103,6 +205,14 @@ impl State {
 
     fn server(&self) -> String {
         self.store.get_pref("server").unwrap_or_else(|| server::LOCAL.into())
+    }
+}
+
+pub(crate) fn replace_library_item(list: &mut Vec<LibraryItem>, updated: LibraryItem) {
+    if let Some(slot) = list.iter_mut().find(|i| i.id == updated.id) {
+        *slot = updated;
+    } else {
+        list.push(updated);
     }
 }
 
@@ -121,7 +231,7 @@ pub fn file_name(file: &Path) -> String {
 }
 
 /// Runs work that waits (network, disk, the player) away from the threads that answer the page.
-async fn work<T: Send + 'static>(
+pub(crate) async fn work<T: Send + 'static>(
     app: AppHandle,
     job: impl FnOnce(&AppHandle, &State) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -196,63 +306,6 @@ pub async fn account_email(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub async fn search_library(app: AppHandle, query: String) -> Result<Vec<MetaItem>, String> {
-    work(app, move |_, s| {
-        Ok(search::match_local(&query, s.library()?))
-    })
-    .await
-}
-
-/// Asks every addon catalog that can search, all at once. Fails only when none of them answers.
-#[tauri::command]
-pub async fn search_addons(app: AppHandle, query: String) -> Result<Vec<MetaItem>, String> {
-    work(app, move |_, s| {
-        let addons = s.addons()?;
-        let catalogs = addons.iter().flat_map(|a| a.catalogs.iter().filter(|c| c.searchable).map(move |c| (a, c)));
-        let answers: Vec<_> = std::thread::scope(|scope| {
-            let asked: Vec<_> = catalogs
-                .map(|(a, c)| scope.spawn(|| addon::search(a, c, &query, ADDON_TIMEOUT)))
-                .collect();
-            asked.into_iter().filter_map(|t| t.join().ok()).collect()
-        });
-        match answers.iter().find_map(|a| a.as_ref().err()) {
-            Some(e) if answers.iter().all(Result::is_err) => Err(e.clone()),
-            _ => Ok(search::merge(&answers.into_iter().flatten().collect::<Vec<_>>())),
-        }
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn recent_searches(app: AppHandle) -> Result<Vec<String>, String> {
-    work(app, |_, s| Ok(s.store.recent_searches(6))).await
-}
-
-#[tauri::command]
-pub async fn add_recent_search(app: AppHandle, query: String) -> Result<(), String> {
-    work(app, move |_, s| s.store.add_recent_search(&query, now())).await
-}
-
-#[tauri::command]
-pub async fn get_title(app: AppHandle, kind: String, id: String) -> Result<MetaItem, String> {
-    work(app, move |_, s| {
-        s.cached(&format!("meta:{kind}:{id}"), DAY, || {
-            let mut problem = "No addon knows this title".to_string();
-            for a in s.addons()?.iter().filter(|a| a.serves("meta", &kind, &id)) {
-                let address = format!("{}/meta/{}/{}.json", a.base(), url_encode(&kind), url_encode(&id));
-                match http::get_json(&address, ADDON_TIMEOUT) {
-                    Ok(answer) if answer["meta"].is_object() => return Ok(MetaItem::parse(&answer["meta"])),
-                    Ok(_) => {}
-                    Err(e) => problem = e,
-                }
-            }
-            Err(problem)
-        })
-    })
-    .await
-}
-
-#[tauri::command]
 pub async fn server_online(app: AppHandle) -> Result<bool, String> {
     work(app, |_, s| Ok(server::check(&s.server(), Duration::from_secs(3)))).await
 }
@@ -283,25 +336,133 @@ pub async fn clear_cache(app: AppHandle) -> Result<(), String> {
 pub async fn play_file(app: AppHandle) -> Result<(), String> {
     work(app, |app, s| {
         let file = lock(&s.file).take().ok_or("There is no video to play")?;
-        let mut playing = lock(&s.playing);
-        stop(app, playing.take());
-        let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
-        let window = on_main(app, |app| VideoWindow::new(&app.get_webview_window("main").ok_or("The window is gone")?))??;
-        let events = app.clone();
-        let player = Player::new(&dll, window.id(), move |e| drop(events.emit("player", e)))
-            .and_then(|p| p.open(&file.to_string_lossy()).map(|()| p));
-        match player {
-            Ok(player) => {
-                *playing = Some((player, window));
-                Ok(())
-            }
-            Err(e) => {
-                let _ = on_main(app, move |_| window.destroy());
-                Err(e)
-            }
-        }
+        start_player(app, s, &file.to_string_lossy(), None, &BTreeMap::new(), None)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn play_source(
+    app: AppHandle,
+    mut title: MetaItem,
+    video_id: String,
+    name: String,
+    source: StreamItem,
+    from_start: bool,
+) -> Result<(), String> {
+    work(app, move |app, s| {
+        if title.name.is_empty() && !name.is_empty() {
+            title.name = name;
+        }
+        let mut playable = streams::playable_url(&source, &s.server())
+            .ok_or_else(|| "This source can't be played.".to_string())?;
+        if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
+            let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
+                format!("Could not start the stream ({e}). Check that the streaming server is running.")
+            })?;
+            if source.file_idx < 0 {
+                let idx = res
+                    .get("guessedFileIdx")
+                    .and_then(Value::as_i64)
+                    .and_then(|n| i32::try_from(n).ok())
+                    .filter(|&n| n >= 0)
+                    .unwrap_or(0);
+                playable = streams::with_file_idx(playable, idx);
+            }
+        }
+        let start_s = if from_start {
+            None
+        } else {
+            s.library().ok().and_then(|list| {
+                list.into_iter()
+                    .find(|i| i.id == title.id && i.video_id.as_deref() == Some(video_id.as_str()) && i.time_offset > 0.0)
+                    .map(|i| i.time_offset / 1000.0)
+            })
+        };
+        let session = Session::new(title, video_id);
+        start_player(app, s, &playable.url, start_s, &playable.headers, Some(session))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn play_local(app: AppHandle, path: String) -> Result<(), String> {
+    work(app, move |app, s| {
+        let target = crate::browse::check_local_path(&path, &s.saved_folders())?;
+        let session = crate::browse::local_session(s, &target);
+        start_player(app, s, &target.to_string_lossy(), None, &BTreeMap::new(), session)
+    })
+    .await
+}
+
+fn start_player(
+    app: &AppHandle,
+    s: &State,
+    source: &str,
+    start_s: Option<f64>,
+    headers: &BTreeMap<String, String>,
+    session: Option<Session>,
+) -> Result<(), String> {
+    let mut playing = lock(&s.playing);
+    stop(app, playing.take());
+    let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    let window = on_main(app, |app| {
+        VideoWindow::new(&app.get_webview_window("main").ok_or("The window is gone")?)
+    })??;
+    let events = app.clone();
+    let track = session.clone();
+    let player = Player::new(&dll, window.id(), move |e| {
+        if let Some(ref sess) = track {
+            let save = {
+                let mut seen = lock(&sess.seen);
+                if seen.on_event(&e) { seen.take_save() } else { None }
+            };
+            if let Some((pos, dur, watched)) = save
+                && events.state::<State>().key().is_some()
+            {
+                let app = events.clone();
+                let title = sess.title.clone();
+                let video_id = sess.video_id.clone();
+                std::thread::spawn(move || save_snapshot(&app, &title, &video_id, pos, dur, watched));
+            }
+        }
+        let _ = events.emit("player", e);
+    })
+    .and_then(|p| p.open(source, start_s, headers).map(|()| p));
+    match player {
+        Ok(player) => {
+            *playing = Some(Playing { player, window, session });
+            Ok(())
+        }
+        Err(e) => {
+            let _ = on_main(app, move |_| window.destroy());
+            Err(e)
+        }
+    }
+}
+
+fn save_snapshot(app: &AppHandle, title: &MetaItem, video_id: &str, pos_s: u64, dur_s: u64, watched_s: u64) {
+    let state = app.state::<State>();
+    let Some(key) = state.key() else { return };
+    let _guard = lock(&state.library_write);
+    if state.key().as_deref() != Some(key.as_str()) {
+        return;
+    }
+    let Ok(current) = account::library_item(&key, &title.id) else { return };
+    let updated = progress::apply(
+        current.as_ref(),
+        title,
+        video_id,
+        (pos_s as i64) * 1000,
+        (dur_s as i64) * 1000,
+        (watched_s as i64) * 1000,
+        now(),
+    );
+    if account::put_library_item(&key, updated.clone()).is_ok()
+        && state.key().as_deref() == Some(key.as_str())
+    {
+        state.update_library_cache(LibraryItem::parse(&updated));
+    }
 }
 
 #[tauri::command]
@@ -314,18 +475,35 @@ pub async fn close_player(app: AppHandle) -> Result<(), String> {
 }
 
 /// The player goes first, on this thread: while it ends, the main thread must be free to answer its window.
-fn stop(app: &AppHandle, playing: Option<(Player, VideoWindow)>) {
-    if let Some((player, window)) = playing {
+fn stop(app: &AppHandle, playing: Option<Playing>) {
+    if let Some(Playing { player, window, session }) = playing {
         drop(player);
         let _ = on_main(app, move |_| window.destroy());
+        if let Some(sess) = session
+            && let Some((pos, dur, watched)) = lock(&sess.seen).take_save()
+        {
+            save_snapshot(app, &sess.title, &sess.video_id, pos, dur, watched);
+        }
     }
+}
+
+pub fn is_playing(state: &State) -> bool {
+    state.playing.try_lock().map_or(true, |p| p.is_some())
+}
+
+pub fn stop_and_exit(app: AppHandle) {
+    std::thread::spawn(move || {
+        let playing = lock(&app.state::<State>().playing).take();
+        stop(&app, playing);
+        app.exit(0);
+    });
 }
 
 /// Keeps the video as large as the window. Called on the main thread, so it must never wait for the lock:
 /// play_file holds it while it waits for the main thread, and sizes the new window itself.
 pub fn resize_video(state: &State, width: u32, height: u32) {
     if let Ok(playing) = state.playing.try_lock()
-        && let Some((_, window)) = playing.as_ref()
+        && let Some(Playing { window, .. }) = playing.as_ref()
     {
         window.resize(width, height);
     }
@@ -345,7 +523,12 @@ async fn control(
     app: AppHandle,
     action: impl FnOnce(&Player) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
-    work(app, |_, s| lock(&s.playing).as_ref().map_or(Ok(()), |(player, _)| action(player))).await
+    work(app, |_, s| {
+        lock(&s.playing)
+            .as_ref()
+            .map_or(Ok(()), |Playing { player, .. }| action(player))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -405,5 +588,54 @@ mod tests {
         assert_eq!(file_argument(&args(&["app", "--flag"]), folder.path()), None);
         assert_eq!(file_argument(&args(&["app", "gone.mkv"]), folder.path()), None);
         assert_eq!(file_argument(&args(&["app"]), folder.path()), None);
+    }
+
+    #[test]
+    fn replaces_or_appends_library_item_without_touching_others() {
+        let a = LibraryItem::parse(&json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": false }));
+        let mut list = vec![a];
+
+        let updated = LibraryItem::parse(&json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": true }));
+        replace_library_item(&mut list, updated);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].removed);
+
+        let added = LibraryItem::parse(&json!({ "_id": "tt0000001", "type": "movie", "name": "Carmencita", "removed": false }));
+        replace_library_item(&mut list, added);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1].id, "tt0000001");
+        assert!(!list[1].removed);
+    }
+
+    #[test]
+    fn watched_seconds_counts_small_forward_steps_and_resets_on_save() {
+        let mut seen = Seen::default();
+        assert!(!seen.on_event(&PlayerEvent::Duration(600)));
+        assert!(!seen.on_event(&PlayerEvent::Time(10)));
+        assert_eq!(seen.watched_s, 0, "initial jump is not counted");
+        assert!(seen.take_save().is_none(), "position must be > 10 s");
+
+        assert!(!seen.on_event(&PlayerEvent::Time(11)));
+        assert!(!seen.on_event(&PlayerEvent::Time(13)));
+        assert_eq!(seen.watched_s, 3);
+
+        // Seeking forward or backward does not add watched time.
+        assert!(!seen.on_event(&PlayerEvent::Time(100)));
+        assert!(!seen.on_event(&PlayerEvent::Time(50)));
+        assert_eq!(seen.watched_s, 3);
+
+        // Pausing requests a save and take_save resets watched_s.
+        assert!(seen.on_event(&PlayerEvent::Paused(true)));
+        assert_eq!(seen.take_save(), Some((50, 600, 3)));
+        assert_eq!(seen.watched_s, 0);
+
+        // Reaching 120 watched seconds requests a save.
+        let mut triggered = false;
+        for t in 51..=170 {
+            triggered = seen.on_event(&PlayerEvent::Time(t));
+        }
+        assert!(triggered);
+        assert_eq!(seen.take_save(), Some((170, 600, 120)));
+        assert_eq!(seen.watched_s, 0);
     }
 }

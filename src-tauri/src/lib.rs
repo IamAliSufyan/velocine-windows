@@ -1,3 +1,4 @@
+mod browse;
 mod commands;
 mod http;
 mod local;
@@ -26,6 +27,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&folder)?;
@@ -35,10 +37,16 @@ pub fn run() {
             app.manage(State::new(store, secret::load(), file));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::Resized(size) = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(size) => {
                 commands::resize_video(&window.state::<State>(), size.width, size.height);
             }
+            WindowEvent::CloseRequested { api, .. } if commands::is_playing(&window.state::<State>()) => {
+                api.prevent_close();
+                let _ = window.hide();
+                commands::stop_and_exit(window.app_handle().clone());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::start,
@@ -48,16 +56,35 @@ pub fn run() {
             commands::check_link_code,
             commands::sign_out,
             commands::account_email,
-            commands::search_library,
-            commands::search_addons,
-            commands::recent_searches,
-            commands::add_recent_search,
-            commands::get_title,
+            browse::home_rows,
+            browse::continue_watching,
+            browse::catalogs,
+            browse::discover,
+            browse::library_items,
+            browse::refresh_library_facts,
+            browse::get_title,
+            browse::title_state,
+            browse::edit_library,
+            browse::similar_titles,
+            browse::load_streams,
+            browse::search_library,
+            browse::search_addons,
+            browse::recent_searches,
+            browse::add_recent_search,
+            browse::local_folders,
+            browse::add_local_folder,
+            browse::remove_local_folder,
+            browse::local_files,
+            browse::match_local_files,
+            browse::reveal_local,
+            browse::recycle_local,
             commands::server_online,
             commands::set_server,
             commands::cache_size,
             commands::clear_cache,
             commands::play_file,
+            commands::play_source,
+            commands::play_local,
             commands::close_player,
             commands::toggle_pause,
             commands::seek_by,
