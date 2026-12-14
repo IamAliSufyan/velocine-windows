@@ -527,10 +527,13 @@ await step('downloaded file from everywhere', async () => {
   picture('34a-dropped-subtitles', '-Video');
   await page.key('c', 67);
   await page.wakeMouse();
+  // The note is gone before a picture can be taken, so timers wait longer until then.
+  await page.run(`window.realTimeout = window.setTimeout; window.setTimeout = (f, ms, ...rest) => window.realTimeout(f, ms * 10, ...rest); 0`);
   await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);
   await page.run(`document.querySelector('.player [aria-label^="Forward"]').click()`);
   await until('the skipped seconds', () => page.run(`document.querySelector('.skip-note.forward')?.innerText.includes('+60 seconds')`));
   picture('34b-skip', '-Video');
+  await page.run(`window.setTimeout = window.realTimeout; 0`);
   expect('a skip says how far it went', true);
   await leave();
   await page.key('1', 49, CTRL);

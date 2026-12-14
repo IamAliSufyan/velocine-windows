@@ -521,7 +521,7 @@ impl Player {
             audio_channel_count: get("audio-params/channel-count"),
             video_bitrate: get("video-bitrate"),
             cache_seconds: get("demuxer-cache-duration"),
-            gamma: get("video-params/gamma"),
+            gamma: get("video-out-params/gamma"),
             screen_gamma: get("video-target-params/gamma"),
         }
     }
