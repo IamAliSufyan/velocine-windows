@@ -191,7 +191,7 @@ const saved = async (id) => (await fetch('http://127.0.0.1:11470/test/log').then
 page = await open();
 await page.home();
 await page.key('3', 51, CTRL);
-await page.see('Sign in to see your library');
+await page.see('Local files work offline');
 await page.clickText('Sign in');
 await page.see('Sign in to Stremio');
 await page.fill('input[type=email]', 'test@example.com');
