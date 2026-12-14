@@ -981,5 +981,5 @@ input.edit-row-name:focus { border-color: var(--accent); background: var(--surfa
 .pin { width: 180px; height: 56px; border: 1px solid var(--line-strong); border-radius: 12px; background: rgb(255 255 255 / 0.05); color: var(--text); font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: 0.4em; text-indent: 0.4em; text-align: center; }
 .pin:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .pin.small { width: 120px; height: 40px; border-radius: 8px; font-size: 18px; }
-.profile-gate .error { min-height: 18px; }
+.profile-gate .error { min-height: 18px; color: var(--bad); }
 .gate-actions { display: flex; gap: 20px; }

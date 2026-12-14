@@ -1034,11 +1034,11 @@ export function Player(props: {
       }
 
       // The button itself, as it is only there while there is something to skip.
-      const skip = document.querySelector<HTMLElement>('.skip-segment');
-      if (k === 'Enter' && skip && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
+      const skipButton = document.querySelector<HTMLElement>('.skip-segment');
+      if (k === 'Enter' && skipButton && (e.target as HTMLElement | null)?.tagName !== 'BUTTON') {
         e.preventDefault();
         e.stopPropagation();
-        skip.click();
+        skipButton.click();
         return;
       }
 
