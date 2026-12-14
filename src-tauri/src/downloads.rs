@@ -23,7 +23,7 @@ use crate::download_plan::{
 use crate::http;
 use crate::local;
 use crate::player_tools::{self, PlayingSource};
-use crate::store::{DownloadRow, DownloadState};
+use crate::store::{DownloadRow, DownloadState, Store};
 use crate::stremio::meta::{MetaItem, Video};
 use crate::stremio::season_plan::{self, Pick};
 use crate::stremio::streams::{self, StreamItem};
@@ -104,7 +104,11 @@ impl CancelSignal {
 
     fn stop(&self, reason: StopReason) {
         let mut guard = lock(&self.state);
-        *guard = Some(reason);
+        let keep_existing = matches!(*guard, Some(StopReason::Remove))
+            || (matches!(*guard, Some(StopReason::Shutdown)) && reason == StopReason::Pause);
+        if !keep_existing {
+            *guard = Some(reason);
+        }
         self.cvar.notify_all();
     }
 
@@ -128,15 +132,14 @@ impl CancelSignal {
 struct WorkerEntry {
     cancel: Arc<CancelSignal>,
     join: Option<JoinHandle<()>>,
+    resume_on_stop: bool,
 }
 
 struct LiveStats {
-    state: DownloadState,
     done: u64,
     size: Option<u64>,
     speed: u64,
     seconds_left: Option<u64>,
-    error: Option<String>,
     last_bytes: u64,
     last_at: Instant,
 }
@@ -152,6 +155,7 @@ struct ManagerInner {
 
 pub struct DownloadManager {
     inner: Arc<(Mutex<ManagerInner>, Condvar)>,
+    path_lock: Mutex<()>,
 }
 
 impl DownloadManager {
@@ -168,6 +172,7 @@ impl DownloadManager {
                 }),
                 Condvar::new(),
             )),
+            path_lock: Mutex::new(()),
         }
     }
 
@@ -178,8 +183,15 @@ impl DownloadManager {
     }
 
     pub fn has_active(&self, state: &State) -> bool {
-        if !lock(&self.inner.0).workers.is_empty() {
-            return true;
+        {
+            let guard = lock(&self.inner.0);
+            if guard
+                .workers
+                .values()
+                .any(|w| w.cancel.reason().is_none() || w.resume_on_stop)
+            {
+                return true;
+            }
         }
         state
             .store
@@ -224,144 +236,118 @@ impl DownloadManager {
         thread::spawn(move || reporter_loop(shared, app));
     }
 
+    fn claim_to_start(&self, store: &Store) -> Vec<(DownloadRow, Arc<CancelSignal>)> {
+        let mut guard = lock(&self.inner.0);
+        if guard.shutting_down {
+            return Vec::new();
+        }
+        let slots = MAX_CONCURRENT.saturating_sub(guard.workers.len());
+        if slots == 0 {
+            return Vec::new();
+        }
+        let eligible: Vec<DownloadRow> = store
+            .list_downloads()
+            .into_iter()
+            .filter(|r| !guard.workers.contains_key(&r.id))
+            .collect();
+        let ids = next_to_start(&eligible, slots);
+        let mut started = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(row) = eligible.iter().find(|r| r.id == id) else {
+                continue;
+            };
+            if store
+                .update_download_state(&id, DownloadState::Running, row.done, row.size, None)
+                .is_err()
+            {
+                continue;
+            }
+            let cancel = Arc::new(CancelSignal::new());
+            guard.live.insert(
+                id.clone(),
+                LiveStats {
+                    done: row.done,
+                    size: row.size,
+                    speed: 0,
+                    seconds_left: None,
+                    last_bytes: row.done,
+                    last_at: Instant::now(),
+                },
+            );
+            guard.workers.insert(
+                id,
+                WorkerEntry {
+                    cancel: Arc::clone(&cancel),
+                    join: None,
+                    resume_on_stop: false,
+                },
+            );
+            started.push((row.clone(), cancel));
+        }
+        if !started.is_empty() {
+            self.inner.1.notify_all();
+        }
+        started
+    }
+
     /// Starts queued downloads up to `MAX_CONCURRENT`.
     pub fn schedule(&self, app: &AppHandle) {
         let state = app.state::<State>();
-        let to_start = {
-            let guard = lock(&self.inner.0);
-            if guard.shutting_down {
-                return;
+        let started = self.claim_to_start(&state.store);
+        for (row, cancel) in started {
+            let id = row.id;
+            if cancel.reason().is_none() {
+                self.emit_change(
+                    app,
+                    DownloadProgress {
+                        id: id.clone(),
+                        state: DownloadState::Running,
+                        done: row.done,
+                        size: row.size,
+                        speed: 0,
+                        seconds_left: None,
+                        error: None,
+                    },
+                );
             }
-            let rows = state.store.list_downloads();
-            next_to_start(&rows, MAX_CONCURRENT)
-                .into_iter()
-                .filter(|id| !guard.workers.contains_key(id))
-                .collect::<Vec<_>>()
-        };
-
-        for id in to_start {
-            self.start_worker(app, id);
+            let app_clone = app.clone();
+            let worker_id = id.clone();
+            let handle = thread::spawn(move || run_worker(app_clone, worker_id, cancel));
+            let mut guard = lock(&self.inner.0);
+            if let Some(entry) = guard.workers.get_mut(&id) {
+                entry.join = Some(handle);
+            }
+            self.inner.1.notify_all();
         }
         if !lock(&self.inner.0).workers.is_empty() {
             self.ensure_reporter(app);
         }
     }
 
-    fn start_worker(&self, app: &AppHandle, id: String) {
-        let state = app.state::<State>();
-        let Some(row) = state.store.get_download(&id) else {
-            return;
-        };
-        if row.state != DownloadState::Queued {
-            return;
-        }
-        if state
-            .store
-            .update_download_state(&id, DownloadState::Running, row.done, row.size, None)
-            .is_err()
-        {
-            return;
-        }
-
-        let cancel = Arc::new(CancelSignal::new());
-        {
-            let mut guard = lock(&self.inner.0);
-            if guard.workers.contains_key(&id) || guard.shutting_down {
-                return;
-            }
-            guard.live.insert(
-                id.clone(),
-                LiveStats {
-                    state: DownloadState::Running,
-                    done: row.done,
-                    size: row.size,
-                    speed: 0,
-                    seconds_left: None,
-                    error: None,
-                    last_bytes: row.done,
-                    last_at: Instant::now(),
-                },
-            );
-            guard.workers.insert(
-                id.clone(),
-                WorkerEntry {
-                    cancel: Arc::clone(&cancel),
-                    join: None,
-                },
-            );
-        }
-
-        self.emit_change(
-            app,
-            DownloadProgress {
-                id: id.clone(),
-                state: DownloadState::Running,
-                done: row.done,
-                size: row.size,
-                speed: 0,
-                seconds_left: None,
-                error: None,
-            },
-        );
-
-        let app_clone = app.clone();
-        let worker_id = id.clone();
-        let handle = thread::spawn(move || run_worker(app_clone, worker_id, cancel));
-
+    fn pause_in_store(&self, store: &Store, ids: &[String]) -> Vec<DownloadProgress> {
         let mut guard = lock(&self.inner.0);
-        if let Some(entry) = guard.workers.get_mut(&id) {
-            entry.join = Some(handle);
-        }
-        self.inner.1.notify_all();
-    }
-
-    pub fn pause_ids(&self, app: &AppHandle, ids: &[String]) {
-        let state = app.state::<State>();
         let mut changed = Vec::new();
         for id in ids {
-            let Some(row) = state.store.get_download(id) else {
+            let Some(row) = store.get_download(id) else {
                 continue;
             };
             match row.state {
-                DownloadState::Running => {
-                    let cancel = lock(&self.inner.0)
-                        .workers
-                        .get(id)
-                        .map(|w| Arc::clone(&w.cancel));
-                    if let Some(c) = cancel {
-                        c.stop(StopReason::Pause);
-                    } else {
-                        let _ = state.store.update_download_state(
-                            id,
-                            DownloadState::Paused,
-                            row.done,
-                            row.size,
-                            None,
-                        );
-                        changed.push(DownloadProgress {
-                            id: id.clone(),
-                            state: DownloadState::Paused,
-                            done: row.done,
-                            size: row.size,
-                            speed: 0,
-                            seconds_left: None,
-                            error: None,
-                        });
+                DownloadState::Running | DownloadState::Queued => {
+                    let (done, size) = match guard.live.remove(id) {
+                        Some(live) => (live.done, live.size),
+                        None => (row.done, row.size),
+                    };
+                    if let Some(entry) = guard.workers.get_mut(id) {
+                        entry.resume_on_stop = false;
+                        entry.cancel.stop(StopReason::Pause);
                     }
-                }
-                DownloadState::Queued => {
-                    let _ = state.store.update_download_state(
-                        id,
-                        DownloadState::Paused,
-                        row.done,
-                        row.size,
-                        None,
-                    );
+                    let _ =
+                        store.update_download_state(id, DownloadState::Paused, done, size, None);
                     changed.push(DownloadProgress {
                         id: id.clone(),
                         state: DownloadState::Paused,
-                        done: row.done,
-                        size: row.size,
+                        done,
+                        size,
                         speed: 0,
                         seconds_left: None,
                         error: None,
@@ -370,6 +356,12 @@ impl DownloadManager {
                 _ => {}
             }
         }
+        changed
+    }
+
+    pub fn pause_ids(&self, app: &AppHandle, ids: &[String]) {
+        let state = app.state::<State>();
+        let changed = self.pause_in_store(&state.store, ids);
         for p in changed {
             self.emit_change(app, p);
         }
@@ -387,33 +379,43 @@ impl DownloadManager {
         self.pause_ids(app, &ids);
     }
 
-    pub fn resume_ids(&self, app: &AppHandle, ids: &[String]) {
-        let state = app.state::<State>();
+    fn resume_in_store(&self, store: &Store, ids: &[String]) -> Vec<DownloadProgress> {
+        let mut guard = lock(&self.inner.0);
+        let mut changed = Vec::new();
         for id in ids {
-            let Some(row) = state.store.get_download(id) else {
+            let Some(row) = store.get_download(id) else {
                 continue;
             };
             if matches!(row.state, DownloadState::Paused | DownloadState::Failed) {
-                let _ = state.store.update_download_state(
+                if let Some(entry) = guard.workers.get_mut(id) {
+                    entry.resume_on_stop = true;
+                }
+                let _ = store.update_download_state(
                     id,
                     DownloadState::Queued,
                     row.done,
                     row.size,
                     None,
                 );
-                self.emit_change(
-                    app,
-                    DownloadProgress {
-                        id: id.clone(),
-                        state: DownloadState::Queued,
-                        done: row.done,
-                        size: row.size,
-                        speed: 0,
-                        seconds_left: None,
-                        error: None,
-                    },
-                );
+                changed.push(DownloadProgress {
+                    id: id.clone(),
+                    state: DownloadState::Queued,
+                    done: row.done,
+                    size: row.size,
+                    speed: 0,
+                    seconds_left: None,
+                    error: None,
+                });
             }
+        }
+        changed
+    }
+
+    pub fn resume_ids(&self, app: &AppHandle, ids: &[String]) {
+        let state = app.state::<State>();
+        let changed = self.resume_in_store(&state.store, ids);
+        for p in changed {
+            self.emit_change(app, p);
         }
         self.schedule(app);
     }
@@ -428,6 +430,145 @@ impl DownloadManager {
             .map(|r| r.id)
             .collect();
         self.resume_ids(app, &ids);
+    }
+
+    /// Cleans up a finished worker, updates DB state, and returns `(progress_to_emit, notify_done, should_schedule)`.
+    fn finish_worker(
+        &self,
+        store: &Store,
+        id: &str,
+        final_path: &Path,
+        cancel: &CancelSignal,
+        outcome: TransferOutcome,
+    ) -> (Option<DownloadProgress>, bool, bool) {
+        let removed = matches!(
+            outcome,
+            TransferOutcome::Stopped {
+                reason: StopReason::Remove,
+                ..
+            }
+        ) || cancel.reason() == Some(StopReason::Remove);
+
+        if removed {
+            let _ = fs::remove_file(part_path(final_path));
+            let mut guard = lock(&self.inner.0);
+            guard.workers.remove(id);
+            guard.live.remove(id);
+            guard.last_emitted.remove(id);
+            self.inner.1.notify_all();
+            return (None, false, !guard.shutting_down);
+        }
+
+        let mut guard = lock(&self.inner.0);
+        let entry = guard.workers.remove(id);
+        guard.live.remove(id);
+        self.inner.1.notify_all();
+        let resume_on_stop = entry.as_ref().is_some_and(|e| e.resume_on_stop);
+        let cancel_reason = cancel.reason();
+
+        if guard.shutting_down
+            || cancel_reason == Some(StopReason::Shutdown)
+            || matches!(
+                outcome,
+                TransferOutcome::Stopped {
+                    reason: StopReason::Shutdown,
+                    ..
+                }
+            )
+        {
+            match outcome {
+                TransferOutcome::Done { total } => {
+                    let _ = store.update_download_state(
+                        id,
+                        DownloadState::Done,
+                        total,
+                        Some(total),
+                        None,
+                    );
+                }
+                TransferOutcome::Stopped { done, total, .. }
+                | TransferOutcome::Failed { done, total, .. } => {
+                    let _ = store.update_download_progress(id, done, total);
+                }
+            }
+            return (None, false, false);
+        }
+
+        match outcome {
+            TransferOutcome::Done { total } => {
+                let _ =
+                    store.update_download_state(id, DownloadState::Done, total, Some(total), None);
+                let progress = DownloadProgress {
+                    id: id.to_string(),
+                    state: DownloadState::Done,
+                    done: total,
+                    size: Some(total),
+                    speed: 0,
+                    seconds_left: None,
+                    error: None,
+                };
+                (Some(progress), true, true)
+            }
+            TransferOutcome::Stopped { done, total, .. } => {
+                let next_state = if resume_on_stop {
+                    DownloadState::Queued
+                } else {
+                    DownloadState::Paused
+                };
+                let _ = store.update_download_state(id, next_state, done, total, None);
+                let progress = DownloadProgress {
+                    id: id.to_string(),
+                    state: next_state,
+                    done,
+                    size: total,
+                    speed: 0,
+                    seconds_left: None,
+                    error: None,
+                };
+                (Some(progress), false, true)
+            }
+            TransferOutcome::Failed {
+                message,
+                done,
+                total,
+            } => {
+                if cancel_reason == Some(StopReason::Pause) {
+                    let next_state = if resume_on_stop {
+                        DownloadState::Queued
+                    } else {
+                        DownloadState::Paused
+                    };
+                    let _ = store.update_download_state(id, next_state, done, total, None);
+                    let progress = DownloadProgress {
+                        id: id.to_string(),
+                        state: next_state,
+                        done,
+                        size: total,
+                        speed: 0,
+                        seconds_left: None,
+                        error: None,
+                    };
+                    return (Some(progress), false, true);
+                }
+                let _ = store.update_download_state(
+                    id,
+                    DownloadState::Failed,
+                    done,
+                    total,
+                    Some(&message),
+                );
+                let progress = DownloadProgress {
+                    id: id.to_string(),
+                    state: DownloadState::Failed,
+                    done,
+                    size: total,
+                    speed: 0,
+                    seconds_left: None,
+                    error: Some(message),
+                };
+                (Some(progress), false, true)
+            }
+        }
     }
 
     /// Stops all active transfers cleanly on app quit while keeping `.part` files and DB states.
@@ -458,18 +599,12 @@ impl DownloadManager {
     }
 
     fn snapshot_item(&self, row: DownloadRow) -> DownloadItem {
-        let live = lock(&self.inner.0).live.get(&row.id).map(|l| {
-            (
-                l.state,
-                l.done,
-                l.size,
-                l.speed,
-                l.seconds_left,
-                l.error.clone(),
-            )
-        });
+        let live = lock(&self.inner.0)
+            .live
+            .get(&row.id)
+            .map(|l| (l.done, l.size, l.speed, l.seconds_left));
         let (state, done, size, speed, seconds_left, error) = match live {
-            Some((st, d, sz, sp, eta, err)) => (st, d, sz.or(row.size), sp, eta, err),
+            Some((d, sz, sp, eta)) => (DownloadState::Running, d, sz, sp, eta, None),
             None => (row.state, row.done, row.size, 0, None, row.error),
         };
         let name = file_name(Path::new(&row.file_path));
@@ -491,6 +626,14 @@ impl DownloadManager {
             speed,
             seconds_left,
         }
+    }
+}
+
+fn smoothed_speed(prev: u64, instant_bps: u64) -> u64 {
+    if prev == 0 {
+        instant_bps
+    } else {
+        ((prev as f64 * 0.6) + (instant_bps as f64 * 0.4)).floor() as u64
     }
 }
 
@@ -519,15 +662,15 @@ fn reporter_loop(shared: Arc<(Mutex<ManagerInner>, Condvar)>, app: AppHandle) {
                 if elapsed >= 0.25 {
                     let delta = live.done.saturating_sub(live.last_bytes);
                     let instant_bps = (delta as f64 / elapsed).round() as u64;
-                    live.speed = if live.speed == 0 {
-                        instant_bps
+                    live.speed = if delta == 0 {
+                        0
                     } else {
-                        ((live.speed as f64 * 0.6) + (instant_bps as f64 * 0.4)).round() as u64
+                        smoothed_speed(live.speed, instant_bps)
                     };
                     live.last_bytes = live.done;
                     live.last_at = now_inst;
                 }
-                live.seconds_left = if live.state == DownloadState::Running && live.speed > 0 {
+                live.seconds_left = if live.speed > 0 {
                     live.size
                         .filter(|&total| total > live.done)
                         .map(|total| (total - live.done).div_ceil(live.speed))
@@ -537,12 +680,12 @@ fn reporter_loop(shared: Arc<(Mutex<ManagerInner>, Condvar)>, app: AppHandle) {
 
                 let progress = DownloadProgress {
                     id: id.clone(),
-                    state: live.state,
+                    state: DownloadState::Running,
                     done: live.done,
                     size: live.size,
                     speed: live.speed,
                     seconds_left: live.seconds_left,
-                    error: live.error.clone(),
+                    error: None,
                 };
                 if guard.last_emitted.get(&id) != Some(&progress) {
                     guard.last_emitted.insert(id, progress.clone());
@@ -610,195 +753,121 @@ fn run_worker(app: AppHandle, id: String, cancel: Arc<CancelSignal>) {
     let state = app.state::<State>();
     let Some(mut row) = state.store.get_download(&id) else {
         cleanup_worker(&state.downloads, &id);
+        state.downloads.schedule(&app);
         return;
     };
 
     // Its own folder, not today's setting: choosing another folder must not break what is already queued.
     let mut final_path = PathBuf::from(&row.file_path);
-    let folder = final_path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let folder = final_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
 
-    let known_or_approx = row.size.or_else(|| approx_source_bytes(&row.source));
-    if let Some(needed_total) = known_or_approx {
-        let remaining = needed_total.saturating_sub(row.done);
-        if let Err(msg) = check_free_space(remaining, free_space(&folder)) {
-            finish_failed(&app, &state, &id, row.done, row.size, msg);
-            return;
+    let outcome = if let Some(reason) = cancel.reason() {
+        TransferOutcome::Stopped {
+            reason,
+            done: row.done,
+            total: row.size,
         }
-    }
+    } else {
+        let known_or_approx = row.size.or_else(|| approx_source_bytes(&row.source));
+        let space_err = known_or_approx.and_then(|needed_total| {
+            let remaining = needed_total.saturating_sub(row.done);
+            check_free_space(remaining, free_space(&folder)).err()
+        });
+        if let Some(message) = space_err {
+            TransferOutcome::Failed {
+                message,
+                done: row.done,
+                total: row.size,
+            }
+        } else {
+            match streams::resolve_playable(&row.source, &state.server()) {
+                Err(message) => match cancel.reason() {
+                    Some(reason) => TransferOutcome::Stopped {
+                        reason,
+                        done: row.done,
+                        total: row.size,
+                    },
+                    None => TransferOutcome::Failed {
+                        message,
+                        done: row.done,
+                        total: row.size,
+                    },
+                },
+                Ok((playable, _)) => {
+                    let can_refine_ext = row.done == 0 && ext_from_source(&row.source).is_none();
+                    let mut last_db_save = Instant::now();
 
-    let playable = match streams::resolve_playable(&row.source, &state.server()) {
-        Ok((p, _)) => p,
-        Err(msg) => {
-            finish_failed(&app, &state, &id, row.done, row.size, msg);
-            return;
-        }
-    };
+                    let reserved_paths = || {
+                        state
+                            .store
+                            .list_downloads()
+                            .into_iter()
+                            .filter(|r| r.id != id)
+                            .map(|r| PathBuf::from(r.file_path))
+                            .collect::<HashSet<_>>()
+                    };
 
-    let can_refine_ext = row.done == 0 && ext_from_source(&row.source).is_none();
-    let mut last_db_save = Instant::now();
+                    let mut on_path_change = |new_path: &Path| {
+                        let text = new_path.to_string_lossy().into_owned();
+                        state.store.update_download_path(&id, &text)?;
+                        row.file_path = text;
+                        Ok(())
+                    };
 
-    let mut on_path_change = |new_path: &Path| {
-        let text = new_path.to_string_lossy().into_owned();
-        row.file_path = text.clone();
-        let _ = state.store.update_download_path(&id, &text);
-    };
+                    let mut on_progress = |done: u64, total: Option<u64>| {
+                        {
+                            let mut guard = lock(&state.downloads.inner.0);
+                            if let Some(live) = guard.live.get_mut(&id) {
+                                live.done = done;
+                                live.size = total;
+                            }
+                        }
+                        if cancel.reason().is_none() && last_db_save.elapsed() >= DB_SAVE_INTERVAL {
+                            let _ = state.store.update_download_progress(&id, done, total);
+                            last_db_save = Instant::now();
+                        }
+                    };
 
-    let mut on_progress = |done: u64, total: Option<u64>| {
-        {
-            let mut guard = lock(&state.downloads.inner.0);
-            if let Some(live) = guard.live.get_mut(&id) {
-                live.done = done;
-                if total.is_some() {
-                    live.size = total;
+                    let space_check =
+                        |dir: &Path, needed: u64| check_free_space(needed, free_space(dir));
+
+                    transfer_file(
+                        &playable.url,
+                        &playable.headers,
+                        &mut final_path,
+                        row.size,
+                        &folder,
+                        &state.downloads.path_lock,
+                        &reserved_paths,
+                        can_refine_ext,
+                        &cancel,
+                        &retry_delay,
+                        &space_check,
+                        &mut on_path_change,
+                        &mut on_progress,
+                    )
                 }
             }
         }
-        if last_db_save.elapsed() >= DB_SAVE_INTERVAL {
-            let _ = state.store.update_download_progress(&id, done, total);
-            last_db_save = Instant::now();
-        }
     };
 
-    let space_check = |dir: &Path, needed: u64| check_free_space(needed, free_space(dir));
-    let existing_paths: HashSet<PathBuf> = state
-        .store
-        .list_downloads()
-        .into_iter()
-        .filter(|r| r.id != id)
-        .map(|r| PathBuf::from(r.file_path))
-        .collect();
-
-    let outcome = transfer_file(
-        &playable.url,
-        &playable.headers,
-        &mut final_path,
-        row.size,
-        &folder,
-        &existing_paths,
-        can_refine_ext,
-        &cancel,
-        &retry_delay,
-        &space_check,
-        &mut on_path_change,
-        &mut on_progress,
-    );
-
-    cleanup_worker(&state.downloads, &id);
-
-    match outcome {
-        TransferOutcome::Done { total } => {
-            let _ = state.store.update_download_state(
-                &id,
-                DownloadState::Done,
-                total,
-                Some(total),
-                None,
-            );
-            state.downloads.emit_change(
-                &app,
-                DownloadProgress {
-                    id: id.clone(),
-                    state: DownloadState::Done,
-                    done: total,
-                    size: Some(total),
-                    speed: 0,
-                    seconds_left: None,
-                    error: None,
-                },
-            );
-            notify_finished(&app, &row);
-        }
-        TransferOutcome::Stopped {
-            reason,
-            done,
-            total,
-        } => match reason {
-            StopReason::Pause => {
-                let _ = state.store.update_download_state(
-                    &id,
-                    DownloadState::Paused,
-                    done,
-                    total,
-                    None,
-                );
-                state.downloads.emit_change(
-                    &app,
-                    DownloadProgress {
-                        id: id.clone(),
-                        state: DownloadState::Paused,
-                        done,
-                        size: total.or(row.size),
-                        speed: 0,
-                        seconds_left: None,
-                        error: None,
-                    },
-                );
-            }
-            StopReason::Remove => {
-                // Row deletion and `.part` cleanup are handled by download_remove.
-            }
-            StopReason::Shutdown => {
-                // Keep `.part` file and leave DB state as `running` so next launch resumes it.
-                let _ = state.store.update_download_progress(&id, done, total);
-                return;
-            }
-        },
-        TransferOutcome::Failed {
-            message,
-            done,
-            total,
-        } => {
-            let _ = state.store.update_download_state(
-                &id,
-                DownloadState::Failed,
-                done,
-                total,
-                Some(&message),
-            );
-            state.downloads.emit_change(
-                &app,
-                DownloadProgress {
-                    id: id.clone(),
-                    state: DownloadState::Failed,
-                    done,
-                    size: total.or(row.size),
-                    speed: 0,
-                    seconds_left: None,
-                    error: Some(message),
-                },
-            );
-        }
-    }
-
-    state.downloads.schedule(&app);
-}
-
-fn finish_failed(
-    app: &AppHandle,
-    state: &State,
-    id: &str,
-    done: u64,
-    size: Option<u64>,
-    message: String,
-) {
-    cleanup_worker(&state.downloads, id);
-    let _ =
+    let (emit, notify, should_schedule) =
         state
-            .store
-            .update_download_state(id, DownloadState::Failed, done, size, Some(&message));
-    state.downloads.emit_change(
-        app,
-        DownloadProgress {
-            id: id.to_string(),
-            state: DownloadState::Failed,
-            done,
-            size,
-            speed: 0,
-            seconds_left: None,
-            error: Some(message),
-        },
-    );
-    state.downloads.schedule(app);
+            .downloads
+            .finish_worker(&state.store, &id, &final_path, &cancel, outcome);
+
+    if let Some(progress) = emit {
+        state.downloads.emit_change(&app, progress);
+    }
+    if notify {
+        notify_finished(&app, &row);
+    }
+    if should_schedule {
+        state.downloads.schedule(&app);
+    }
 }
 
 fn cleanup_worker(mgr: &DownloadManager, id: &str) {
@@ -835,12 +904,13 @@ fn transfer_file(
     final_path: &mut PathBuf,
     mut known_size: Option<u64>,
     folder: &Path,
-    reserved_paths: &HashSet<PathBuf>,
+    path_lock: &Mutex<()>,
+    reserved_paths: &dyn Fn() -> HashSet<PathBuf>,
     mut can_refine_ext: bool,
     cancel: &CancelSignal,
     retry_wait: &dyn Fn(u32) -> Duration,
     space_check: &dyn Fn(&Path, u64) -> Result<(), String>,
-    on_path_change: &mut dyn FnMut(&Path),
+    on_path_change: &mut dyn FnMut(&Path) -> Result<(), String>,
     on_progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> TransferOutcome {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -913,7 +983,11 @@ fn transfer_file(
         };
 
         if let Some(reason) = cancel.reason() {
-            return TransferOutcome::Stopped { reason, done: existing_bytes, total: known_size };
+            return TransferOutcome::Stopped {
+                reason,
+                done: existing_bytes,
+                total: known_size,
+            };
         }
 
         let status = resp.status().as_u16();
@@ -940,11 +1014,12 @@ fn transfer_file(
                     .extension()
                     .map(|e| e.to_string_lossy().to_ascii_lowercase());
                 if current_ext.as_deref() != Some(ext) {
-                    let candidate = unique_path(&final_path.with_extension(ext), reserved_paths);
-                    if is_within_folder(folder, &candidate) {
+                    let _path_guard = lock(path_lock);
+                    let reserved = reserved_paths();
+                    let candidate = unique_path(&final_path.with_extension(ext), &reserved);
+                    if is_within_folder(folder, &candidate) && on_path_change(&candidate).is_ok() {
                         *final_path = candidate;
                         part = part_path(final_path);
-                        on_path_change(final_path);
                     }
                 }
             }
@@ -958,7 +1033,9 @@ fn transfer_file(
             known_size,
         ) {
             // The file on the server changed, so the saved part belongs to another file.
-            ResumeAction::Continue { total: Some(total), .. } if known_size.is_some_and(|k| k != total) => {
+            ResumeAction::Continue {
+                total: Some(total), ..
+            } if known_size.is_some_and(|k| k != total) => {
                 if let Err(e) = fs::remove_file(&part) {
                     return TransferOutcome::Failed {
                         message: format!("Could not start the download again ({e})."),
@@ -978,6 +1055,13 @@ fn transfer_file(
                 (0, true)
             }
             ResumeAction::Finish { total } => {
+                if let Some(reason) = cancel.reason() {
+                    return TransferOutcome::Stopped {
+                        reason,
+                        done: existing_bytes,
+                        total: Some(total),
+                    };
+                }
                 if existing_bytes != total {
                     return TransferOutcome::Failed {
                         message: "Downloaded file size did not match what the server reported."
@@ -990,7 +1074,9 @@ fn transfer_file(
                     &part,
                     final_path,
                     folder,
+                    path_lock,
                     reserved_paths,
+                    cancel,
                     total,
                     on_path_change,
                 );
@@ -1154,11 +1240,21 @@ fn transfer_file(
             };
         }
 
+        if let Some(reason) = cancel.reason() {
+            return TransferOutcome::Stopped {
+                reason,
+                done,
+                total: known_size,
+            };
+        }
+
         return finalize_part(
             &part,
             final_path,
             folder,
+            path_lock,
             reserved_paths,
+            cancel,
             done,
             on_path_change,
         );
@@ -1184,27 +1280,50 @@ fn open_part_file(part: &Path, start_offset: u64, truncate: bool) -> io::Result<
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_part(
     part: &Path,
     final_path: &mut PathBuf,
     folder: &Path,
-    reserved_paths: &HashSet<PathBuf>,
+    path_lock: &Mutex<()>,
+    reserved_paths: &dyn Fn() -> HashSet<PathBuf>,
+    cancel: &CancelSignal,
     total: u64,
-    on_path_change: &mut dyn FnMut(&Path),
+    on_path_change: &mut dyn FnMut(&Path) -> Result<(), String>,
 ) -> TransferOutcome {
-    if final_path.exists() {
-        let next = unique_path(final_path, reserved_paths);
-        if is_within_folder(folder, &next) {
-            *final_path = next;
-            on_path_change(final_path);
-        }
+    let _path_guard = lock(path_lock);
+    if let Some(reason) = cancel.reason() {
+        return TransferOutcome::Stopped {
+            reason,
+            done: total,
+            total: Some(total),
+        };
     }
-    if let Err(e) = fs::rename(part, &*final_path) {
+    // A name taken in the meantime is never overwritten: the next free one is used.
+    let reserved = reserved_paths();
+    let target = if reserved.contains(final_path) || final_path.symlink_metadata().is_ok() {
+        unique_path(final_path, &reserved)
+    } else {
+        final_path.clone()
+    };
+    if !is_within_folder(folder, &target) {
+        return TransferOutcome::Failed {
+            message: "Download path is outside the download folder.".to_string(),
+            done: total,
+            total: Some(total),
+        };
+    }
+
+    if let Err(e) = fs::rename(part, &target) {
         return TransferOutcome::Failed {
             message: format!("Could not finish saving the file ({e})."),
             done: total,
             total: Some(total),
         };
+    }
+    if target != *final_path {
+        let _ = on_path_change(&target);
+        *final_path = target;
     }
     TransferOutcome::Done { total }
 }
@@ -1359,6 +1478,7 @@ pub async fn download_add(
     source: StreamItem,
 ) -> Result<DownloadItem, String> {
     work(app, move |app, s| {
+        let _path_guard = lock(&s.downloads.path_lock);
         let mut reserved: HashSet<PathBuf> = s
             .store
             .list_downloads()
@@ -1366,6 +1486,7 @@ pub async fn download_add(
             .map(|r| PathBuf::from(r.file_path))
             .collect();
         let item = enqueue_one(app, s, title, video, source, &mut reserved)?;
+        drop(_path_guard);
         s.downloads.schedule(app);
         Ok(item)
     })
@@ -1451,6 +1572,7 @@ pub async fn download_season_start(
     picks: Vec<Pick>,
 ) -> Result<Vec<DownloadItem>, String> {
     work(app, move |app, s| {
+        let _path_guard = lock(&s.downloads.path_lock);
         let mut reserved: HashSet<PathBuf> = s
             .store
             .list_downloads()
@@ -1469,6 +1591,7 @@ pub async fn download_season_start(
             )?;
             items.push(item);
         }
+        drop(_path_guard);
         s.downloads.schedule(app);
         Ok(items)
     })
@@ -1549,7 +1672,10 @@ pub async fn download_remove(
         }
 
         // Read only now: a worker can still have renamed its file.
-        let rows: Vec<_> = ids.iter().filter_map(|id| s.store.get_download(id)).collect();
+        let rows: Vec<_> = ids
+            .iter()
+            .filter_map(|id| s.store.get_download(id))
+            .collect();
         s.store.delete_downloads(&ids)?;
 
         for row in rows {
@@ -1558,7 +1684,7 @@ pub async fn download_remove(
             if part.is_file() {
                 let _ = fs::remove_file(&part);
             }
-            if delete_file && final_path.is_file() {
+            if delete_file && row.state == DownloadState::Done && final_path.is_file() {
                 local::recycle(&final_path)
                     .map_err(|e| format!("Could not move file to the Recycle Bin ({e})."))?;
             }
@@ -1670,12 +1796,24 @@ pub async fn play_download(app: AppHandle, id: String) -> Result<(), String> {
                 .map(|i| i.time_offset / 1000.0)
         });
         let video = s.cached_video(&row.title.kind, &row.title.id, &row.video_id);
-        let media_title = player_tools::format_media_title(&row.title.name, video.as_ref(), Some(&row.video_id));
+        let media_title =
+            player_tools::format_media_title(&row.title.name, video.as_ref(), Some(&row.video_id));
         // With its source, so that "up next" looks for the same kind.
         let session = Session::new(row.title, row.video_id).with_source(row.source);
         let path = target.to_string_lossy().into_owned();
         let kind = PlayingSource::Local(path.clone());
-        start_player(app, s, ticket, &path, start_s, &BTreeMap::new(), Some(session), kind, media_title, true)
+        start_player(
+            app,
+            s,
+            ticket,
+            &path,
+            start_s,
+            &BTreeMap::new(),
+            Some(session),
+            kind,
+            media_title,
+            true,
+        )
     })
     .await
 }
@@ -1755,11 +1893,14 @@ mod tests {
         let url = format!("http://{addr}/nosferatu");
         let headers = BTreeMap::new();
         let reserved = HashSet::new();
+        let path_lock = Mutex::new(());
+        let reserved_paths = || reserved.clone();
         let fast_wait = |_: u32| Duration::from_millis(10);
         let always_space = |_: &Path, _: u64| Ok(());
         let mut renamed_to = None;
         let mut on_path = |p: &Path| {
             renamed_to = Some(p.to_path_buf());
+            Ok(())
         };
         let mut max_done = 0u64;
         let mut on_progress = |done: u64, _: Option<u64>| {
@@ -1772,7 +1913,8 @@ mod tests {
             &mut final_path,
             None,
             dir.path(),
-            &reserved,
+            &path_lock,
+            &reserved_paths,
             true,
             &cancel,
             &fast_wait,
@@ -1807,7 +1949,10 @@ mod tests {
     /// Serves `payload` with ranges, at most `slice` bytes per connection, then drops it.
     fn serve(payload: Vec<u8>, slice: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1");
-        let url = format!("http://{}/video.mkv", listener.local_addr().expect("local addr"));
+        let url = format!(
+            "http://{}/video.mkv",
+            listener.local_addr().expect("local addr")
+        );
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.expect("accept");
@@ -1815,15 +1960,27 @@ mod tests {
                     .lines()
                     .map_while(Result::ok)
                     .take_while(|l| !l.is_empty())
-                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok())
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("range: bytes=")?
+                            .trim_end_matches('-')
+                            .parse()
+                            .ok()
+                    })
                     .unwrap_or(0usize);
                 let (total, left) = (payload.len(), payload.len() - start);
                 let status = if start == 0 {
                     "200 OK".to_string()
                 } else {
-                    format!("206 Partial Content\r\nContent-Range: bytes {start}-{}/{total}", total - 1)
+                    format!(
+                        "206 Partial Content\r\nContent-Range: bytes {start}-{}/{total}",
+                        total - 1
+                    )
                 };
-                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {left}\r\nConnection: close\r\n\r\n");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {left}\r\nConnection: close\r\n\r\n"
+                );
                 let _ = stream.write_all(&payload[start..start + left.min(slice)]);
             }
         });
@@ -1832,18 +1989,21 @@ mod tests {
 
     fn fetch(url: &str, dir: &Path, known_size: Option<u64>) -> Vec<u8> {
         let mut path = dir.join("Nosferatu (1922).mkv");
+        let path_lock = Mutex::new(());
+        let reserved_paths = || HashSet::new();
         let outcome = transfer_file(
             url,
             &BTreeMap::new(),
             &mut path,
             known_size,
             dir,
-            &HashSet::new(),
+            &path_lock,
+            &reserved_paths,
             false,
             &CancelSignal::new(),
             &|_| Duration::from_millis(1),
             &|_, _| Ok(()),
-            &mut |_| {},
+            &mut |_| Ok(()),
             &mut |_, _| {},
         );
         assert!(matches!(outcome, TransferOutcome::Done { .. }));
@@ -1854,7 +2014,10 @@ mod tests {
     fn survives_more_drops_than_retries_while_bytes_arrive() {
         let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
         let dir = tempfile::tempdir().expect("tempdir");
-        assert_eq!(fetch(&serve(payload.clone(), 7_000), dir.path(), None), payload);
+        assert_eq!(
+            fetch(&serve(payload.clone(), 7_000), dir.path(), None),
+            payload
+        );
     }
 
     #[test]
@@ -1862,6 +2025,139 @@ mod tests {
         let payload: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("Nosferatu (1922).mkv.part"), [9u8; 1_000]).expect("old part");
-        assert_eq!(fetch(&serve(payload.clone(), usize::MAX), dir.path(), Some(40_000)), payload);
+        assert_eq!(
+            fetch(
+                &serve(payload.clone(), usize::MAX),
+                dir.path(),
+                Some(40_000)
+            ),
+            payload
+        );
+    }
+
+    fn test_row(id: &str, path: &Path, state: DownloadState) -> DownloadRow {
+        DownloadRow {
+            id: id.into(),
+            title: MetaItem::default(),
+            video_id: id.into(),
+            season: None,
+            episode: None,
+            episode_name: None,
+            source: serde_json::from_value(serde_json::json!({"addonName": "test"}))
+                .expect("source"),
+            file_path: path.to_string_lossy().into_owned(),
+            size: None,
+            done: 0,
+            state,
+            error: None,
+            added_at: 0,
+        }
+    }
+
+    #[test]
+    fn remove_cancellation_deletes_part_without_finishing_the_row() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("video.mp4");
+        fs::write(part_path(&path), b"partial").expect("part");
+        let store = Store::open_in_memory().expect("store");
+        let row = test_row("remove-test", &path, DownloadState::Running);
+        store.insert_download(&row).expect("insert row");
+        let manager = DownloadManager::new();
+        let cancel = Arc::new(CancelSignal::new());
+        cancel.stop(StopReason::Remove);
+
+        let (progress, notify, schedule) = manager.finish_worker(
+            &store,
+            &row.id,
+            &path,
+            &cancel,
+            TransferOutcome::Failed {
+                message: "late failure".into(),
+                done: 7,
+                total: None,
+            },
+        );
+
+        assert!(progress.is_none());
+        assert!(!notify);
+        assert!(schedule);
+        assert_eq!(
+            store.get_download(&row.id).expect("row").state,
+            DownloadState::Running
+        );
+        assert!(!part_path(&path).exists());
+    }
+
+    #[test]
+    fn pause_then_resume_while_worker_stops_keeps_the_queued_state() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("video.mp4");
+        let store = Store::open_in_memory().expect("store");
+        let row = test_row("resume-test", &path, DownloadState::Running);
+        store.insert_download(&row).expect("insert row");
+        let manager = DownloadManager::new();
+        let cancel = Arc::new(CancelSignal::new());
+        {
+            let mut guard = lock(&manager.inner.0);
+            guard.workers.insert(
+                row.id.clone(),
+                WorkerEntry {
+                    cancel: Arc::clone(&cancel),
+                    join: None,
+                    resume_on_stop: false,
+                },
+            );
+        }
+
+        manager.pause_in_store(&store, std::slice::from_ref(&row.id));
+        manager.resume_in_store(&store, std::slice::from_ref(&row.id));
+        let (progress, notify, schedule) = manager.finish_worker(
+            &store,
+            &row.id,
+            &path,
+            &cancel,
+            TransferOutcome::Stopped {
+                reason: StopReason::Pause,
+                done: 12,
+                total: None,
+            },
+        );
+
+        assert_eq!(progress.expect("progress").state, DownloadState::Queued);
+        assert!(!notify);
+        assert!(schedule);
+        assert_eq!(
+            store.get_download(&row.id).expect("row").state,
+            DownloadState::Queued
+        );
+    }
+
+    #[test]
+    fn finalize_does_not_overwrite_an_existing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("video.mp4");
+        let part = part_path(&path);
+        fs::write(&path, b"existing").expect("existing file");
+        fs::write(&part, b"download").expect("part file");
+        let path_lock = Mutex::new(());
+        let cancel = CancelSignal::new();
+        let mut final_path = path.clone();
+
+        let outcome = finalize_part(
+            &part,
+            &mut final_path,
+            dir.path(),
+            &path_lock,
+            &HashSet::new,
+            &cancel,
+            8,
+            &mut |_| Ok(()),
+        );
+
+        assert!(matches!(outcome, TransferOutcome::Done { total: 8 }));
+        assert_eq!(fs::read(&path).expect("existing remains"), b"existing");
+        assert_ne!(final_path, path);
+        assert_eq!(fs::read(&final_path).expect("new file"), b"download");
+        assert!(!part.exists());
     }
 }

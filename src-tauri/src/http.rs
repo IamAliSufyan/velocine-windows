@@ -81,11 +81,14 @@ pub(crate) fn download_get(
         .timeout_recv_body(None)
         .build();
     for (k, v) in headers {
-        if range_start > 0 && k.eq_ignore_ascii_case("range") {
+        if (range_start > 0 && k.eq_ignore_ascii_case("range"))
+            || k.eq_ignore_ascii_case("accept-encoding")
+        {
             continue;
         }
         req = req.header(k.as_str(), v.as_str());
     }
+    req = req.header("Accept-Encoding", "identity");
     if range_start > 0 {
         req = req.header("Range", format!("bytes={range_start}-"));
     }
@@ -137,8 +140,11 @@ mod tests {
     #[test]
     fn errors_never_leak_url_or_body() {
         let secret_url = "https://addon.example.com/secret-token-12345/manifest.json";
-        let err = get_json("not a valid url with secret-token-12345", Duration::from_millis(200))
-            .unwrap_err();
+        let err = get_json(
+            "not a valid url with secret-token-12345",
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
         assert!(!err.is_empty());
         assert!(!err.contains("secret-token-12345"));
 
@@ -153,5 +159,41 @@ mod tests {
     fn status_code_error_is_short() {
         assert_eq!(safe_error(ureq::Error::StatusCode(503)), "HTTP 503");
         assert_eq!(safe_error(ureq::Error::HostNotFound), "Host not found");
+    }
+
+    #[test]
+    fn download_get_forces_identity_encoding() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut encodings = Vec::new();
+            for line in BufReader::new(stream.try_clone().expect("clone"))
+                .lines()
+                .map_while(Result::ok)
+                .take_while(|l| !l.is_empty())
+            {
+                let lower = line.to_ascii_lowercase();
+                if let Some(val) = lower.strip_prefix("accept-encoding:") {
+                    encodings.push(val.trim().to_string());
+                }
+            }
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            encodings
+        });
+
+        let mut headers = BTreeMap::new();
+        headers.insert("Accept-Encoding".into(), "gzip, deflate".into());
+        headers.insert("accept-encoding".into(), "br".into());
+        let resp = download_get(&format!("http://{addr}/video.mkv"), &headers, 0)
+            .ok()
+            .expect("download_get ok");
+        assert_eq!(resp.status().as_u16(), 200);
+        let encodings = server.join().expect("server");
+        assert_eq!(encodings, vec!["identity"]);
     }
 }

@@ -266,7 +266,8 @@ pub fn part_path(path: &Path) -> PathBuf {
 
 /// Never overwrites an existing file, `.part` file, or already-reserved download path: adds " (2)".
 pub fn unique_path(desired: &Path, reserved: &HashSet<PathBuf>) -> PathBuf {
-    let taken = |p: &Path| reserved.contains(p) || p.exists() || part_path(p).exists();
+    let exists = |p: &Path| p.exists() || p.symlink_metadata().is_ok();
+    let taken = |p: &Path| reserved.contains(p) || exists(p) || exists(&part_path(p));
     if !taken(desired) {
         return desired.to_path_buf();
     }
@@ -342,7 +343,7 @@ pub fn resume_decision(
                 }
             } else if existing_bytes == 0 {
                 ResumeAction::Restart {
-                    total: content_length.or(known_size),
+                    total: content_length,
                 }
             } else {
                 let total = content_length
@@ -600,6 +601,21 @@ mod tests {
 
         let got = unique_path(&base, &reserved);
         assert_eq!(got, dir.path().join("Nosferatu (1922) (4).mkv"));
+    }
+
+    #[test]
+    fn same_title_is_assigned_two_reserved_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut reserved = HashSet::new();
+        let first = target_path(dir.path(), &nosferatu(), None, None, Some("mkv"), &reserved)
+            .expect("first path");
+        reserved.insert(first.clone());
+        let second = target_path(dir.path(), &nosferatu(), None, None, Some("mkv"), &reserved)
+            .expect("second path");
+
+        assert_eq!(first, dir.path().join("Nosferatu (1922).mkv"));
+        assert_eq!(second, dir.path().join("Nosferatu (1922) (2).mkv"));
+        assert_ne!(first, second);
     }
 
     #[test]

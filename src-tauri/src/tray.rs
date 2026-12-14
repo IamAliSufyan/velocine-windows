@@ -61,7 +61,9 @@ pub fn on_close_requested(window: &Window, api: &CloseRequestApi) {
 
 /// Hides the main window, stops any playing video, and shows the tray icon.
 pub fn hide_to_tray(app: AppHandle) {
-    if commands::is_playing(&app.state::<State>()) {
+    let state = app.state::<State>();
+    state.play_request.invalidate();
+    if commands::is_playing(&state) {
         commands::stop_player(app.clone());
     }
     let handle = app.clone();

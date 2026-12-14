@@ -86,7 +86,12 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new(title: MetaItem, video_id: String) -> Self {
-        Self { title, video_id, source: None, seen: Arc::new(Mutex::new(Seen::default())) }
+        Self {
+            title,
+            video_id,
+            source: None,
+            seen: Arc::new(Mutex::new(Seen::default())),
+        }
     }
 
     pub(crate) fn with_source(mut self, source: StreamItem) -> Self {
@@ -211,20 +216,26 @@ impl State {
             Some(key) => account::addons(&key),
             None => {
                 let manifest = http::get_json(CINEMETA, ADDON_TIMEOUT)?;
-                Ok(addon::parse_collection(&json!({ "addons": [{ "transportUrl": CINEMETA, "manifest": manifest }] })))
+                Ok(addon::parse_collection(
+                    &json!({ "addons": [{ "transportUrl": CINEMETA, "manifest": manifest }] }),
+                ))
             }
         })
     }
 
     pub(crate) fn library(&self) -> Result<Vec<LibraryItem>, String> {
-        let Some(key) = self.key() else { return Ok(Vec::new()) };
+        let Some(key) = self.key() else {
+            return Ok(Vec::new());
+        };
         self.cached("library", 10 * MINUTE, || account::library(&key))
     }
 
     pub(crate) fn meta_detail(&self, kind: &str, id: &str) -> Result<MetaDetail, String> {
         self.cached(&format!("meta:{kind}:{id}"), DAY, || {
             let detail = meta::fetch(&self.addons()?, kind, id)?;
-            let _ = self.store.remember_titles(std::slice::from_ref(&detail.item));
+            let _ = self
+                .store
+                .remember_titles(std::slice::from_ref(&detail.item));
             Ok(detail)
         })
     }
@@ -265,7 +276,9 @@ impl State {
     }
 
     pub(crate) fn server(&self) -> String {
-        self.store.get_pref("server").unwrap_or_else(|| server::LOCAL.into())
+        self.store
+            .get_pref("server")
+            .unwrap_or_else(|| server::LOCAL.into())
     }
 
     pub(crate) fn cached_video(&self, kind: &str, id: &str, video_id: &str) -> Option<Video> {
@@ -286,7 +299,9 @@ pub(crate) fn replace_library_item(list: &mut Vec<LibraryItem>, updated: Library
 }
 
 pub fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// The video file in a command line such as `velocine.exe "C:\Videos\a.mkv"`.
@@ -296,7 +311,10 @@ pub fn file_argument(arguments: &[String], folder: &Path) -> Option<PathBuf> {
 }
 
 pub fn file_name(file: &Path) -> String {
-    file.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Runs work that waits (network, disk, the player) away from the threads that answer the page.
@@ -331,14 +349,25 @@ pub async fn start(app: AppHandle) -> Result<Start, String> {
     .await
 }
 
+fn check_page_pref(key: &str) -> Result<(), String> {
+    if matches!(key, "downloadFolder" | "folders") {
+        return Err("That setting can only be changed through the folder picker.".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn set_pref(app: AppHandle, key: String, value: String) -> Result<(), String> {
+    check_page_pref(&key)?;
     work(app, move |_, s| s.store.set_pref(&key, &value)).await
 }
 
 #[tauri::command]
 pub async fn sign_in(app: AppHandle, email: String, password: String) -> Result<(), String> {
-    work(app, move |_, s| s.change_account(Some(account::login(&email, &password)?))).await
+    work(app, move |_, s| {
+        s.change_account(Some(account::login(&email, &password)?))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -376,14 +405,21 @@ pub async fn account_email(app: AppHandle) -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub async fn server_online(app: AppHandle) -> Result<bool, String> {
-    work(app, |_, s| Ok(server::check(&s.server(), Duration::from_secs(3)))).await
+    work(app, |_, s| {
+        Ok(server::check(&s.server(), Duration::from_secs(3)))
+    })
+    .await
 }
 
 /// Saves the streaming server's address; an empty one means this computer's. Returns it as saved.
 #[tauri::command]
 pub async fn set_server(app: AppHandle, address: String) -> Result<String, String> {
     work(app, move |_, s| {
-        let address = if address.trim().is_empty() { server::LOCAL.into() } else { server::normalise(&address) };
+        let address = if address.trim().is_empty() {
+            server::LOCAL.into()
+        } else {
+            server::normalise(&address)
+        };
         s.store.set_pref("server", &address)?;
         Ok(address)
     })
@@ -409,7 +445,18 @@ pub async fn play_file(app: AppHandle) -> Result<(), String> {
         let path_str = file.to_string_lossy().into_owned();
         let media_title = player_tools::format_media_title(&file_name(&file), None, None);
         let source_kind = PlayingSource::Local(path_str.clone());
-        start_player(app, s, ticket, &path_str, None, &BTreeMap::new(), None, source_kind, media_title, true)
+        start_player(
+            app,
+            s,
+            ticket,
+            &path_str,
+            None,
+            &BTreeMap::new(),
+            None,
+            source_kind,
+            media_title,
+            true,
+        )
     })
     .await
 }
@@ -436,7 +483,11 @@ pub async fn play_source(
         let saved_offset_ms = if start_ms.is_none() && !from_start {
             s.library().ok().and_then(|list| {
                 list.into_iter()
-                    .find(|i| i.id == title.id && i.video_id.as_deref() == Some(video_id.as_str()) && i.time_offset > 0.0)
+                    .find(|i| {
+                        i.id == title.id
+                            && i.video_id.as_deref() == Some(video_id.as_str())
+                            && i.time_offset > 0.0
+                    })
                     .map(|i| i.time_offset)
             })
         } else {
@@ -447,10 +498,14 @@ pub async fn play_source(
             Some(hash) => PlayingSource::Torrent {
                 stats_url: player_tools::torrent_stats_url(&server_url, hash, resolved_file_idx),
             },
-            None => PlayingSource::Http { url: playable.url.clone(), headers: playable.headers.clone() },
+            None => PlayingSource::Http {
+                url: playable.url.clone(),
+                headers: playable.headers.clone(),
+            },
         };
         let video = s.cached_video(&title.kind, &title.id, &video_id);
-        let media_title = player_tools::format_media_title(&title.name, video.as_ref(), Some(&video_id));
+        let media_title =
+            player_tools::format_media_title(&title.name, video.as_ref(), Some(&video_id));
         let session = Session::new(title, video_id).with_source(source);
         start_player(
             app,
@@ -478,12 +533,27 @@ pub async fn play_local(app: AppHandle, path: String) -> Result<(), String> {
             .as_ref()
             .and_then(|sess| {
                 let video = s.cached_video(&sess.title.kind, &sess.title.id, &sess.video_id);
-                player_tools::format_media_title(&sess.title.name, video.as_ref(), Some(&sess.video_id))
+                player_tools::format_media_title(
+                    &sess.title.name,
+                    video.as_ref(),
+                    Some(&sess.video_id),
+                )
             })
             .or_else(|| player_tools::format_media_title(&file_name(&target), None, None));
         let path_str = target.to_string_lossy().into_owned();
         let source_kind = PlayingSource::Local(path_str.clone());
-        start_player(app, s, ticket, &path_str, None, &BTreeMap::new(), session, source_kind, media_title, true)
+        start_player(
+            app,
+            s,
+            ticket,
+            &path_str,
+            None,
+            &BTreeMap::new(),
+            session,
+            source_kind,
+            media_title,
+            true,
+        )
     })
     .await
 }
@@ -509,7 +579,10 @@ pub(crate) fn start_player(
     if !s.play_request.is_current(ticket) {
         return Ok(());
     }
-    let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    let dll = app
+        .path()
+        .resolve("libmpv-2.dll", BaseDirectory::Resource)
+        .map_err(|e| e.to_string())?;
     let window = on_main(app, |app| {
         VideoWindow::new(&app.get_webview_window("main").ok_or("The window is gone")?)
     })??;
@@ -534,7 +607,11 @@ pub(crate) fn start_player(
         if let Some(ref sess) = track {
             let save = {
                 let mut seen = lock(&sess.seen);
-                if seen.on_event(&e) { seen.take_save() } else { None }
+                if seen.on_event(&e) {
+                    seen.take_save()
+                } else {
+                    None
+                }
             };
             if let Some((pos, dur, watched)) = save
                 && events.state::<State>().key().is_some()
@@ -542,7 +619,9 @@ pub(crate) fn start_player(
                 let app = events.clone();
                 let title = sess.title.clone();
                 let video_id = sess.video_id.clone();
-                std::thread::spawn(move || save_snapshot(&app, &title, &video_id, pos, dur, watched));
+                std::thread::spawn(move || {
+                    save_snapshot(&app, &title, &video_id, pos, dur, watched)
+                });
             }
         }
         if live.load(Ordering::Acquire) {
@@ -572,14 +651,23 @@ pub(crate) fn start_player(
     }
 }
 
-fn save_snapshot(app: &AppHandle, title: &MetaItem, video_id: &str, pos_s: u64, dur_s: u64, watched_s: u64) {
+fn save_snapshot(
+    app: &AppHandle,
+    title: &MetaItem,
+    video_id: &str,
+    pos_s: u64,
+    dur_s: u64,
+    watched_s: u64,
+) {
     let state = app.state::<State>();
     let Some(key) = state.key() else { return };
     let _guard = lock(&state.library_write);
     if state.key().as_deref() != Some(key.as_str()) {
         return;
     }
-    let Ok(current) = account::library_item(&key, &title.id) else { return };
+    let Ok(current) = account::library_item(&key, &title.id) else {
+        return;
+    };
     let updated = progress::apply(
         current.as_ref(),
         title,
@@ -611,7 +699,15 @@ pub async fn close_player(app: AppHandle) -> Result<(), String> {
 /// The player goes first, on this thread: while it ends, the main thread must be free to answer its window.
 fn stop(app: &AppHandle, s: &State, playing: Option<Playing>, save: bool, wait_for_save: bool) {
     s.hover.clear();
-    if let Some(Playing { active, event_gate, player, window, session, .. }) = playing {
+    if let Some(Playing {
+        active,
+        event_gate,
+        player,
+        window,
+        session,
+        ..
+    }) = playing
+    {
         // Mute events before telling libmpv to quit so nothing from the old player reaches the page.
         let _event_guard = lock(&event_gate);
         active.store(false, Ordering::Release);
@@ -626,7 +722,9 @@ fn stop(app: &AppHandle, s: &State, playing: Option<Playing>, save: bool, wait_f
                 save_snapshot(app, &sess.title, &sess.video_id, pos, dur, watched);
             } else if s.key().is_some() {
                 let app = app.clone();
-                std::thread::spawn(move || save_snapshot(&app, &sess.title, &sess.video_id, pos, dur, watched));
+                std::thread::spawn(move || {
+                    save_snapshot(&app, &sess.title, &sess.video_id, pos, dur, watched)
+                });
             }
         }
     }
@@ -659,7 +757,8 @@ fn on_main<T: Send + 'static>(
 ) -> Result<T, String> {
     let (answer, result) = std::sync::mpsc::channel();
     let handle = app.clone();
-    app.run_on_main_thread(move || drop(answer.send(job(&handle)))).map_err(|e| e.to_string())?;
+    app.run_on_main_thread(move || drop(answer.send(job(&handle))))
+        .map_err(|e| e.to_string())?;
     result.recv().map_err(|_| "The app is closing".to_string())
 }
 
@@ -700,7 +799,9 @@ pub async fn set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
         let _ = s.store.set_pref("volume", &clamped.to_string());
         lock(&s.playing)
             .as_ref()
-            .map_or(Ok(()), |Playing { player, .. }| player.set_volume(clamped as f64).map(drop))
+            .map_or(Ok(()), |Playing { player, .. }| {
+                player.set_volume(clamped as f64).map(drop)
+            })
     })
     .await
 }
@@ -717,7 +818,9 @@ pub async fn player_set(app: AppHandle, setting: PlayerSetting) -> Result<(), St
         }
         lock(&s.playing)
             .as_mut()
-            .map_or(Ok(()), |Playing { player, .. }| player.apply_setting(&setting))
+            .map_or(Ok(()), |Playing { player, .. }| {
+                player.apply_setting(&setting)
+            })
     })
     .await
 }
@@ -746,7 +849,9 @@ pub async fn player_stats(app: AppHandle) -> Result<Option<PlayerStats>, String>
                 p.source_kind.torrent_stats_url().map(String::from),
             )
         };
-        let torrent = stats_url.as_deref().and_then(player_tools::fetch_torrent_stats);
+        let torrent = stats_url
+            .as_deref()
+            .and_then(player_tools::fetch_torrent_stats);
         Ok(Some(player_tools::build_stats(&raw, torrent)))
     })
     .await
@@ -780,7 +885,8 @@ pub async fn addon_subtitles(app: AppHandle) -> Result<Vec<AddonSubtitle>, Strin
                     let kind = &kind;
                     let video_id = &video_id;
                     scope.spawn(move || {
-                        let list = streams::subtitles(addon, kind, video_id, ADDON_TIMEOUT).unwrap_or_default();
+                        let list = streams::subtitles(addon, kind, video_id, ADDON_TIMEOUT)
+                            .unwrap_or_default();
                         (addon.name.as_str(), list)
                     })
                 })
@@ -829,7 +935,10 @@ pub async fn use_addon_subtitle(app: AppHandle, index: usize, second: bool) -> R
         let (core, sub) = {
             let guard = lock(&s.playing);
             let playing = guard.as_ref().ok_or("Nothing is playing.")?;
-            let sub = playing.addon_subtitles.get(index).ok_or("That subtitle is no longer available.")?;
+            let sub = playing
+                .addon_subtitles
+                .get(index)
+                .ok_or("That subtitle is no longer available.")?;
             (playing.player.core(), sub.clone())
         };
         core.add_subtitle(&sub.url, &sub.file_name, &sub.lang, second)
@@ -879,9 +988,13 @@ pub async fn hover_picture(app: AppHandle, seconds: f64) -> Result<Option<String
         if source_kind.hover_target().is_none() {
             return Ok(None);
         }
-        let dll = app.path().resolve("libmpv-2.dll", BaseDirectory::Resource).map_err(|e| e.to_string())?;
+        let dll = app
+            .path()
+            .resolve("libmpv-2.dll", BaseDirectory::Resource)
+            .map_err(|e| e.to_string())?;
         let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-        s.hover.capture(generation, &dll, &cache_dir, &source_kind, seconds)
+        s.hover
+            .capture(generation, &dll, &cache_dir, &source_kind, seconds)
     })
     .await
 }
@@ -931,7 +1044,12 @@ pub async fn set_mini(app: AppHandle, on: bool) -> Result<(), String> {
                     let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
                 }
                 let _ = win.set_always_on_top(true);
-                Ok::<SavedWindow, String>(SavedWindow { position, size, maximized, fullscreen })
+                Ok::<SavedWindow, String>(SavedWindow {
+                    position,
+                    size,
+                    maximized,
+                    fullscreen,
+                })
             })??;
             let mut slot = lock(&s.mini);
             if slot.is_none() {
@@ -996,8 +1114,15 @@ mod tests {
         let s = state();
         assert_eq!(s.cached("a", MINUTE, || Ok(1)), Ok(1));
         assert_eq!(s.cached("a", MINUTE, || Ok(2)), Ok(1), "still fresh");
-        assert_eq!(s.cached("a", -1, || Err::<i32, _>("offline".into())), Ok(1), "old but better than nothing");
-        assert_eq!(s.cached("b", MINUTE, || Err::<i32, _>("offline".into())), Err("offline".into()));
+        assert_eq!(
+            s.cached("a", -1, || Err::<i32, _>("offline".into())),
+            Ok(1),
+            "old but better than nothing"
+        );
+        assert_eq!(
+            s.cached("b", MINUTE, || Err::<i32, _>("offline".into())),
+            Err("offline".into())
+        );
     }
 
     #[test]
@@ -1016,23 +1141,38 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("a b.mkv"), "").unwrap();
         let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        assert_eq!(file_argument(&args(&["app", "a b.mkv"]), folder.path()), Some(folder.path().join("a b.mkv")));
-        assert_eq!(file_argument(&args(&["app", "--flag"]), folder.path()), None);
-        assert_eq!(file_argument(&args(&["app", "gone.mkv"]), folder.path()), None);
+        assert_eq!(
+            file_argument(&args(&["app", "a b.mkv"]), folder.path()),
+            Some(folder.path().join("a b.mkv"))
+        );
+        assert_eq!(
+            file_argument(&args(&["app", "--flag"]), folder.path()),
+            None
+        );
+        assert_eq!(
+            file_argument(&args(&["app", "gone.mkv"]), folder.path()),
+            None
+        );
         assert_eq!(file_argument(&args(&["app"]), folder.path()), None);
     }
 
     #[test]
     fn replaces_or_appends_library_item_without_touching_others() {
-        let a = LibraryItem::parse(&json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": false }));
+        let a = LibraryItem::parse(
+            &json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": false }),
+        );
         let mut list = vec![a];
 
-        let updated = LibraryItem::parse(&json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": true }));
+        let updated = LibraryItem::parse(
+            &json!({ "_id": "tt0013442", "type": "movie", "name": "Nosferatu", "removed": true }),
+        );
         replace_library_item(&mut list, updated);
         assert_eq!(list.len(), 1);
         assert!(list[0].removed);
 
-        let added = LibraryItem::parse(&json!({ "_id": "tt0000001", "type": "movie", "name": "Carmencita", "removed": false }));
+        let added = LibraryItem::parse(
+            &json!({ "_id": "tt0000001", "type": "movie", "name": "Carmencita", "removed": false }),
+        );
         replace_library_item(&mut list, added);
         assert_eq!(list.len(), 2);
         assert_eq!(list[1].id, "tt0000001");
@@ -1073,5 +1213,12 @@ mod tests {
         // Reaching EOF records full duration and requests a save.
         assert!(seen.on_event(&PlayerEvent::Ended));
         assert_eq!(seen.take_save(), Some((600, 600, 0)));
+    }
+
+    #[test]
+    fn set_pref_refuses_folder_keys_from_page() {
+        assert!(check_page_pref("downloadFolder").is_err());
+        assert!(check_page_pref("folders").is_err());
+        assert!(check_page_pref("theme").is_ok());
     }
 }
