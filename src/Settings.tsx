@@ -357,7 +357,7 @@ export function Settings(props: {
           <div class="row">
             <div>
               <strong>{props.online === null ? 'Checking…' : props.online ? 'Online' : 'Offline'}</strong>
-              <p class="note">{props.online === false ? 'Open the Stremio app on this computer to start its server, or enter another address.' : 'The server that Stremio runs on this computer, or another one.'}</p>
+              <p class="note">{props.online === false ? 'Install Stremio on this computer, or enter another address.' : 'Part of Stremio. Velocine starts it in the background, so Stremio can stay closed.'}</p>
             </div>
             <label class="field"><input aria-label="Server address" value={address} spellcheck={false} onInput={(e) => setAddress(e.currentTarget.value)} /></label>
             <button class="button">Save</button>

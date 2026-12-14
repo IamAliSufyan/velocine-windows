@@ -843,6 +843,9 @@ fn run_worker(app: AppHandle, id: String, cancel: Arc<CancelSignal>) {
                 total: row.size,
             }
         } else {
+            if row.source.info_hash.is_some() {
+                crate::stream_server::ensure(&state);
+            }
             match streams::resolve_playable(&row.source, &state.server()) {
                 Err(message) => match cancel.reason() {
                     Some(reason) => TransferOutcome::Stopped {

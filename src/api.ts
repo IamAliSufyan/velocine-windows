@@ -228,6 +228,17 @@ export interface UpNext {
   source: StreamItem | null;
 }
 
+export interface CastDevice {
+  id: string;
+  name: string;
+}
+
+/** Casting to a TV; null in the "cast" event means the video plays here again. */
+export interface CastState {
+  device: CastDevice;
+  connected: boolean;
+}
+
 export type PlayerEvent =
   | { kind: 'loaded' | 'ended' | 'next' | 'previous' }
   | { kind: 'paused' | 'buffering'; value: boolean }
@@ -270,6 +281,8 @@ export const matchLocalFiles = () => invoke<boolean>('match_local_files');
 export const revealLocal = (path: string) => invoke<void>('reveal_local', { path });
 export const recycleLocal = (paths: string[]) => invoke<void>('recycle_local', { paths });
 
+export const castDevices = () => invoke<CastDevice[]>('cast_devices');
+export const castTo = (id: string | null) => invoke<void>('cast_to', { id });
 export const serverOnline = () => invoke<boolean>('server_online');
 /** Resolves to the address as saved. */
 export const setServer = (address: string) => invoke<string>('set_server', { address });

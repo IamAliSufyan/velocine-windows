@@ -4,7 +4,9 @@ import {
   Activity,
   ArrowLeft,
   AudioLines,
+  Cast,
   Download,
+  Gauge,
   Layers,
   ListVideo,
   Maximize,
@@ -12,10 +14,10 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Proportions,
   RotateCcw,
   RotateCw,
   SkipForward,
-  SlidersHorizontal,
   Subtitles,
   Volume2,
   VolumeX,
@@ -46,6 +48,7 @@ import {
   isTextInput,
   keptSettings,
   matchEpisodeSource,
+  nextFit,
   type PanelKind,
   type PlayerSettings,
   type PlayingWhat,
@@ -54,7 +57,7 @@ import {
   stepSpeed,
   upNextSecondsLeft,
 } from './playerHelpers';
-import { AudioPanel, PlaybackPanel, PlayerPanel, StatsCard, SubtitlesPanel } from './PlayerPanels';
+import { AudioPanel, CastPanel, PlayerPanel, SpeedPanel, StatsCard, SubtitlesPanel } from './PlayerPanels';
 import { clock } from './shell';
 import { toast } from './Toast';
 
@@ -108,7 +111,8 @@ type TriggerKind = PanelKind | DrawerKind;
 const PANEL_TITLES: Record<PanelKind, string> = {
   subtitles: 'Subtitles',
   audio: 'Audio',
-  playback: 'Playback',
+  speed: 'Speed',
+  cast: 'Cast to a TV',
 };
 
 /** The controls over the video. The video itself is a native window under this page. */
@@ -182,6 +186,10 @@ export function Player(props: {
   const [devices, setDevices] = useState<api.AudioDevice[] | null>(null);
   const [devicesLoading, setDevicesLoading] = useState(false);
 
+  const [casting, setCasting] = useState<api.CastState | null>(null);
+  const [tvs, setTvs] = useState<api.CastDevice[] | null>(null);
+  const [tvsError, setTvsError] = useState('');
+
   const lastVolume = useRef(100);
   const restTimer = useRef(0);
   const feedbackTimer = useRef(0);
@@ -213,7 +221,8 @@ export function Player(props: {
   const triggerRefs = useRef<Record<TriggerKind, HTMLButtonElement | null>>({
     subtitles: null,
     audio: null,
-    playback: null,
+    speed: null,
+    cast: null,
     sources: null,
     episodes: null,
   });
@@ -254,7 +263,7 @@ export function Player(props: {
   const detailRef = useRef(detail);
   detailRef.current = detail;
 
-  const keepShown = !loaded || paused || panel !== null || drawer !== null || overBars || scrubbing;
+  const keepShown = !loaded || paused || casting !== null || panel !== null || drawer !== null || overBars || scrubbing;
   const keepShownRef = useRef(keepShown);
   keepShownRef.current = keepShown;
 
@@ -904,6 +913,33 @@ export function Player(props: {
     };
   }, [panel?.kind]);
 
+  // TVs turn up over time, so the list is asked for again while it is open.
+  useEffect(() => {
+    if (panel?.kind !== 'cast') return;
+    let stale = false;
+    const look = () =>
+      api.castDevices().then(
+        (list) => {
+          if (stale) return;
+          setTvs(list);
+          setTvsError('');
+        },
+        (e) => {
+          if (!stale) setTvsError(friendlyError(e, 'Try again in a moment.'));
+        },
+      );
+    void look();
+    const timer = window.setInterval(look, 3000);
+    return () => {
+      stale = true;
+      clearInterval(timer);
+    };
+  }, [panel?.kind]);
+  useEffect(() => {
+    const stop = listen<api.CastState | null>('cast', ({ payload }) => setCasting(payload));
+    return () => void stop.then((s) => s());
+  }, []);
+
   // Lazy-load series detail when Episodes drawer opens.
   useEffect(() => {
     if (drawer?.kind !== 'episodes' || !props.what || props.what.title.type !== 'series') return;
@@ -1025,11 +1061,11 @@ export function Player(props: {
         return;
       }
 
-      if (k === 'c' || k === 'a' || k === 's') {
+      if (k === 't' || (!casting && (k === 'c' || k === 'a' || k === 's'))) {
         e.preventDefault();
         e.stopPropagation();
         wake();
-        togglePanel(k === 'c' ? 'subtitles' : k === 'a' ? 'audio' : 'playback', true);
+        togglePanel(k === 'c' ? 'subtitles' : k === 'a' ? 'audio' : k === 's' ? 'speed' : 'cast', true);
         return;
       }
 
@@ -1147,7 +1183,12 @@ export function Player(props: {
         e.stopPropagation();
         wake();
         void fullscreen(!full);
-      } else if (k === '[' || k === ']') {
+      } else if (k === 'v' && !casting) {
+        e.preventDefault();
+        e.stopPropagation();
+        wake();
+        setFit(nextFit(settings.fit), true);
+      } else if ((k === '[' || k === ']') && !casting) {
         e.preventDefault();
         e.stopPropagation();
         wake();
@@ -1194,7 +1235,9 @@ export function Player(props: {
     drawer,
     duration,
     tracks,
+    casting,
     settings.speed,
+    settings.fit,
     settings.subtitleDelay,
     props.what,
     isSeries,
@@ -1269,6 +1312,17 @@ export function Player(props: {
       {!loaded && (
         <div class="message">
           <h2 class="pulse">{props.name}</h2>
+        </div>
+      )}
+
+      {casting && (
+        <div class="casting">
+          <Cast size={56} strokeWidth={1.5} />
+          <h2>{casting.device.name}</h2>
+          <p class="note">{casting.connected ? 'Playing on this TV' : 'Connecting…'}</p>
+          <button type="button" class="button" onClick={() => void api.castTo(null)}>
+            Play on this computer
+          </button>
         </div>
       )}
 
@@ -1361,11 +1415,18 @@ export function Player(props: {
               onSelectDevice={(name) => applySetting({ kind: 'audioDevice', value: name }, { audioDevice: name })}
             />
           )}
-          {panel.kind === 'playback' && (
-            <PlaybackPanel
-              settings={settings}
-              onSpeed={(rate) => setSpeed(rate)}
-              onFit={(mode) => setFit(mode)}
+          {panel.kind === 'speed' && <SpeedPanel speed={settings.speed} onSpeed={(rate) => setSpeed(rate)} />}
+          {panel.kind === 'cast' && (
+            <CastPanel
+              devices={tvs}
+              error={tvsError}
+              active={casting?.device.id ?? null}
+              onPick={(id) => {
+                closePanel(true);
+                if (id !== (casting?.device.id ?? null)) {
+                  api.castTo(id).catch((e) => toast(friendlyError(e, 'Try again in a moment.')));
+                }
+              }}
             />
           )}
         </PlayerPanel>
@@ -1631,6 +1692,7 @@ export function Player(props: {
               title="Subtitles (C)"
               aria-label="Subtitles"
               aria-expanded={panel?.kind === 'subtitles'}
+              disabled={casting !== null}
               onClick={() => togglePanel('subtitles', false)}
             >
               <Subtitles size={20} />
@@ -1645,23 +1707,49 @@ export function Player(props: {
               title="Audio (A)"
               aria-label="Audio"
               aria-expanded={panel?.kind === 'audio'}
+              disabled={casting !== null}
               onClick={() => togglePanel('audio', false)}
             >
               <AudioLines size={20} />
             </button>
             <button
               ref={(el) => {
-                triggerRefs.current.playback = el;
+                triggerRefs.current.speed = el;
               }}
               type="button"
-              data-panel-trigger="playback"
-              class={`icon-button ${panel?.kind === 'playback' ? 'active' : ''}`}
-              title="Playback (S)"
-              aria-label="Playback"
-              aria-expanded={panel?.kind === 'playback'}
-              onClick={() => togglePanel('playback', false)}
+              data-panel-trigger="speed"
+              class={`icon-button ${panel?.kind === 'speed' ? 'active' : ''}`}
+              title="Speed (S)"
+              aria-label="Speed"
+              aria-expanded={panel?.kind === 'speed'}
+              disabled={casting !== null}
+              onClick={() => togglePanel('speed', false)}
             >
-              <SlidersHorizontal size={20} />
+              <Gauge size={20} />
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              title={`Picture: ${fitLabel(settings.fit)} (V)`}
+              aria-label={`Picture: ${fitLabel(settings.fit)}`}
+              disabled={casting !== null}
+              onClick={() => setFit(nextFit(settings.fit), true)}
+            >
+              <Proportions size={20} />
+            </button>
+            <button
+              ref={(el) => {
+                triggerRefs.current.cast = el;
+              }}
+              type="button"
+              data-panel-trigger="cast"
+              class={`icon-button ${panel?.kind === 'cast' || casting ? 'active' : ''}`}
+              title="Cast to a TV (T)"
+              aria-label="Cast to a TV"
+              aria-expanded={panel?.kind === 'cast'}
+              onClick={() => togglePanel('cast', false)}
+            >
+              <Cast size={20} />
             </button>
             <button
               type="button"

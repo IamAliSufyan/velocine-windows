@@ -263,4 +263,81 @@ describe('test-server', () => {
     assert.equal(missing.status, 404);
     assert.match(logs, /404 GET .*\/no-such-route/);
   });
+
+  it('simulates casting on test-tv, logs commands on /test/tv, and rejects unknown devices', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (const p of ['/casting', '/casting/']) {
+      const res = await httpReq('GET', p);
+      assert.equal(res.status, 200);
+      assert.deepEqual(JSON.parse(res.body), [
+        { id: 'test-tv', name: 'Test TV', type: 'chromecast' },
+        { id: 'vlc', name: 'VLC', type: 'external' },
+      ]);
+    }
+
+    assert.equal((await httpReq('GET', '/casting/other/player')).status, 404);
+    assert.equal((await httpReq('POST', '/casting/other/player', {}, { stop: true })).status, 404);
+
+    const init = JSON.parse((await httpReq('GET', '/casting/test-tv/player')).body);
+    assert.equal(init.state, 0);
+    assert.equal(init.volume, 1);
+
+    const loaded = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { source: 'http://127.0.0.1:11470/direct/test-tracks.mkv', time: 10_000 })).body);
+    assert.equal(loaded.state, 3);
+    assert.equal(loaded.length, 330_000);
+    assert.equal(loaded.source, 'http://127.0.0.1:11470/direct/test-tracks.mkv');
+
+    await sleep(120);
+    const ticked = JSON.parse((await httpReq('GET', '/casting/test-tv/player')).body);
+    assert.ok(ticked.time > 10_050, `clock should advance, got ${ticked.time}`);
+
+    const sought = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { time: 50_000 })).body);
+    assert.ok(sought.time >= 50_000 && sought.time < 51_000);
+
+    const paused = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { paused: true })).body);
+    assert.equal(paused.paused, true);
+    assert.equal(paused.state, 4);
+    await sleep(100);
+    const stillPaused = JSON.parse((await httpReq('GET', '/casting/test-tv/player')).body);
+    assert.equal(stillPaused.time, paused.time);
+
+    const resumed = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { paused: false })).body);
+    assert.equal(resumed.paused, false);
+    assert.equal(resumed.state, 3);
+
+    const vol = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { volume: 0.4 })).body);
+    assert.equal(vol.volume, 0.4);
+
+    await httpReq('POST', '/casting/test-tv/player', {}, { time: 329_950 });
+    await sleep(100);
+    const ended = JSON.parse((await httpReq('GET', '/casting/test-tv/player')).body);
+    assert.equal(ended.state, 6);
+    assert.equal(ended.time, 330_000);
+
+    const stopped = JSON.parse((await httpReq('POST', '/casting/test-tv/player', {}, { stop: true })).body);
+    assert.equal(stopped.state, 5);
+    assert.equal(stopped.source, null);
+
+    const httpLog = JSON.parse((await httpReq('GET', '/test/tv')).body);
+    const httpsLog = JSON.parse((await httpsReq('GET', '/test/tv')).body);
+    assert.equal(httpLog.log.length, 7);
+    assert.deepEqual(httpsLog.log, httpLog.log);
+    assert.equal(httpLog.status.state, 5);
+  });
+
+  it('closes and reopens only the HTTP stream server via /test/stream-server', async () => {
+    const off = await httpsReq('POST', '/test/stream-server?on=0');
+    assert.equal(off.status, 200);
+    assert.equal(JSON.parse(off.body).on, false);
+    await assert.rejects(() => httpReq('GET', '/settings'));
+
+    const stillHttps = await httpsReq('GET', '/test/log');
+    assert.equal(stillHttps.status, 200);
+
+    const on = await httpsReq('POST', '/test/stream-server?on=1');
+    assert.equal(on.status, 200);
+    assert.equal(JSON.parse(on.body).on, true);
+    const back = await httpReq('GET', '/settings');
+    assert.equal(back.status, 200);
+  });
 });

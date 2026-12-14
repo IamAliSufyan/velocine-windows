@@ -4,7 +4,7 @@ import type { AddonSubtitle, Chapter, FitMode, PlayerSetting, PlayerStats, SkipS
 import { clock } from './shell';
 import { isDirect, languageName as flagLanguageName, pickBest } from './sources';
 
-export type PanelKind = 'subtitles' | 'audio' | 'playback';
+export type PanelKind = 'subtitles' | 'audio' | 'speed' | 'cast';
 export type DrawerKind = 'sources' | 'episodes';
 
 export interface PlayingWhat {
@@ -18,7 +18,7 @@ export const UP_NEXT_WINDOW = 30;
 export const HOVER_STEP_SECONDS = 10;
 export const PREVIOUS_RESTART_SECONDS = 10;
 
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4] as const;
 
 export const FIT_MODES: readonly { value: FitMode; label: string }[] = [
   { value: 'fit', label: 'Fit' },
@@ -316,6 +316,10 @@ export function stepSpeed(current: number, dir: -1 | 1): number {
     if (SPEEDS[i] < current - eps) return SPEEDS[i];
   }
   return SPEEDS[0];
+}
+
+export function nextFit(mode: FitMode): FitMode {
+  return FIT_MODES[(FIT_MODES.findIndex((m) => m.value === mode) + 1) % FIT_MODES.length].value;
 }
 
 export function fitLabel(mode: FitMode): string {

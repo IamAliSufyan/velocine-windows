@@ -196,6 +196,7 @@ kbd {
   width: 40px; height: 40px; flex: none; border-radius: 50%; color: var(--text);
   transition: background-color 120ms ease, color 120ms ease, transform 140ms var(--ease-out);
 }
+.player .icon-button:disabled { color: rgb(255 255 255 / 0.3); }
 .player .icon-button.active { background: rgb(255 255 255 / 0.22); color: #fff; }
 .player .icon-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .player .name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -281,6 +282,21 @@ kbd {
 .stats-row dt { color: var(--text-3); flex: none; }
 .stats-row dd { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Covers the waiting picture while the video plays on a TV. */
+.casting {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  background: var(--bg); color: var(--text); text-align: center; pointer-events: none;
+}
+/* The bars stay above it. */
+.casting ~ .bar, .casting ~ .controls { position: relative; }
+.casting h2 { margin: 8px 0 0; }
+.casting .button { margin-top: 12px; pointer-events: auto; }
+
+.speed-panel { padding: 8px 4px 12px; }
+.speed-value { display: block; text-align: center; font-size: 32px; line-height: 40px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.speed-panel .panel-control-head { display: none; }
+.speed-ends { display: flex; justify-content: space-between; padding: 0 10px; font-size: 12px; color: var(--text-2); }
+
 /* Player settings panels (340px wide, max-height 60vh, opaque-ish dark surface, no backdrop-filter) */
 .player-panel {
   position: absolute; right: 20px; bottom: 88px; z-index: 4;
@@ -307,7 +323,7 @@ kbd {
 .panel-close:active:not(:disabled) { transform: scale(0.97); }
 .panel-close:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 10px 12px; }
-.panel-section { display: grid; gap: 3px; }
+.panel-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .panel-divider { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .panel-section-title { padding: 4px 8px 2px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text-3); }
 .panel-empty, .panel-note { padding: 8px; font-size: 13px; line-height: 18px; color: var(--text-3); }

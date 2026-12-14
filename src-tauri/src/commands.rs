@@ -11,6 +11,7 @@ use serde_json::json;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::cast::{self, Cast, CastDevice};
 use crate::mpv::{self, AudioDevice, Player, PlayerEvent, PlayerOptions, PlayerSetting};
 use crate::player_tools::{self, HoverState, Latest, PlayerStats, PlayingSource};
 use crate::store::Store;
@@ -22,7 +23,7 @@ use crate::stremio::next;
 use crate::stremio::streams::{self, StreamItem};
 use crate::stremio::{progress, server};
 use crate::video_window::VideoWindow;
-use crate::{http, picture, profiles};
+use crate::{http, picture, profiles, stream_server};
 
 /// The addon Stremio itself gives to people without an account.
 const CINEMETA: &str = "https://v3-cinemeta.strem.io/manifest.json";
@@ -74,6 +75,19 @@ pub(crate) struct Playing {
     pub(crate) session: Option<Session>,
     pub(crate) source_kind: PlayingSource,
     pub(crate) addon_subtitles: Vec<FetchedSubtitle>,
+    /// Where every player event goes. While casting, the TV's events take the place of mpv's.
+    on_event: EventSink,
+    casting: Arc<AtomicBool>,
+    cast: Option<Cast>,
+}
+
+type EventSink = Arc<dyn Fn(PlayerEvent) + Send + Sync>;
+
+/// What the page shows about casting.
+#[derive(Clone, Serialize)]
+struct CastState {
+    device: CastDevice,
+    connected: bool,
 }
 
 #[derive(Clone)]
@@ -158,6 +172,7 @@ pub struct State {
     mini: Mutex<Option<SavedWindow>>,
     pub(crate) library_write: Mutex<()>,
     pub(crate) downloads: crate::downloads::DownloadManager,
+    pub(crate) keeper: stream_server::Keeper,
 }
 
 /// A panic elsewhere must not lock the user out, so a poisoned lock is used as it is.
@@ -185,6 +200,7 @@ impl State {
             mini: Mutex::new(None),
             library_write: Mutex::new(()),
             downloads: crate::downloads::DownloadManager::new(),
+            keeper: stream_server::Keeper::default(),
         }
     }
 
@@ -566,6 +582,9 @@ pub async fn play_source(
             (row.file_path, BTreeMap::new(), kind, row.source)
         } else {
             let server_url = s.server();
+            if source.info_hash.is_some() {
+                stream_server::ensure(s);
+            }
             let (playable, file_idx) = streams::resolve_playable(&source, &server_url)?;
             let kind = match source.info_hash.as_deref() {
                 Some(hash) => PlayingSource::Torrent {
@@ -650,7 +669,9 @@ pub(crate) fn start_player(
     if !s.play_request.is_current(ticket) {
         return Ok(());
     }
-    stop(app, s, playing.take(), save_old, false);
+    let mut old = playing.take();
+    let old_cast = old.as_mut().and_then(|p| p.cast.take());
+    stop(app, s, old, save_old, false);
     if !s.play_request.is_current(ticket) {
         return Ok(());
     }
@@ -676,7 +697,7 @@ pub(crate) fn start_player(
         hdr: s.store.get_pref("hdr").as_deref() != Some("no"),
         conf: picture::mpv_conf(app).ok().filter(|f| f.is_file()),
     };
-    let player = Player::new(&dll, window.id(), &options, move |e| {
+    let on_event: EventSink = Arc::new(move |e| {
         let _event_guard = lock(&gate);
         if !live.load(Ordering::Acquire) {
             return;
@@ -707,6 +728,27 @@ pub(crate) fn start_player(
         if live.load(Ordering::Acquire) {
             let _ = events.emit("player", e);
         }
+    });
+    let casting = Arc::new(AtomicBool::new(false));
+    let (sink, on_tv, keys) = (Arc::clone(&on_event), Arc::clone(&casting), app.clone());
+    let player = Player::new(&dll, window.id(), &options, move |e| {
+        if !on_tv.load(Ordering::Acquire) {
+            return sink(e);
+        }
+        match e {
+            // A media key reached mpv, which waits while the TV plays.
+            PlayerEvent::Paused(false) => {
+                let app = keys.clone();
+                std::thread::spawn(move || {
+                    if let Some(Playing { player, cast: Some(cast), .. }) = lock(&app.state::<State>().playing).as_ref() {
+                        let _ = player.set_paused(true);
+                        cast.send(cast::Action::Toggle);
+                    }
+                });
+            }
+            PlayerEvent::Paused(true) | PlayerEvent::Time(_) | PlayerEvent::Volume(_) | PlayerEvent::Ended => {}
+            e => sink(e),
+        }
     })
     .and_then(|p| p.open(source, start_s, headers).map(|()| p));
     match player {
@@ -723,7 +765,16 @@ pub(crate) fn start_player(
                 session,
                 source_kind,
                 addon_subtitles: Vec::new(),
+                on_event,
+                casting,
+                cast: None,
             });
+            // The next episode goes to the same TV.
+            if let (Some(cast), Some(playing)) = (old_cast, playing.as_mut())
+                && let Err(message) = begin_cast(app, s, playing, cast.device.clone(), start_s.unwrap_or(0.0), Some(cast))
+            {
+                let _ = app.emit("message", message);
+            }
             Ok(())
         }
         Err(e) => {
@@ -788,9 +839,15 @@ fn stop(app: &AppHandle, s: &State, playing: Option<Playing>, save: bool, wait_f
         player,
         window,
         session,
+        cast,
         ..
     }) = playing
     {
+        if let Some(cast) = cast
+            && wait_for_save
+        {
+            cast.stop_and_wait();
+        }
         // Mute events before telling libmpv to quit so nothing from the old player reaches the page.
         let _event_guard = lock(&event_gate);
         active.store(false, Ordering::Release);
@@ -845,31 +902,153 @@ fn on_main<T: Send + 'static>(
     result.recv().map_err(|_| "The app is closing".to_string())
 }
 
+/// Sends the video to a TV and lets mpv wait. The page hears how it goes through "cast" and the player events.
+fn begin_cast(
+    app: &AppHandle,
+    s: &State,
+    playing: &mut Playing,
+    device: CastDevice,
+    start_s: f64,
+    before: Option<Cast>,
+) -> Result<(), String> {
+    let server_url = s.server();
+    let source = match cast::source_url(&playing.source_kind, &server_url) {
+        Ok(source) => source,
+        Err(message) => {
+            let _ = app.emit("cast", None::<CastState>);
+            return Err(message);
+        }
+    };
+    playing.casting.store(true, Ordering::Release);
+    playing.player.set_paused(true)?;
+    let show = |connected| CastState { device: device.clone(), connected };
+    let _ = app.emit("cast", show(false));
+    let (sink, started, ended) = (Arc::clone(&playing.on_event), app.clone(), app.clone());
+    let connected = show(true);
+    let active = Arc::clone(&playing.active);
+    let generation = playing.generation;
+    playing.cast = Some(cast::start(
+        &server_url,
+        device,
+        cast::Video { source, start_s },
+        before,
+        move |e| sink(e),
+        move || {
+            if active.load(Ordering::Acquire) {
+                let _ = started.emit("cast", connected);
+            }
+        },
+        move |end| cast_ended(&ended, generation, end),
+    ));
+    Ok(())
+}
+
+/// The cast ended on the TV's side.
+fn cast_ended(app: &AppHandle, generation: u64, end: cast::End) {
+    let s = app.state::<State>();
+    let mut playing = lock(&s.playing);
+    let Some(playing) = playing.as_mut().filter(|p| p.generation == generation) else { return };
+    match end {
+        // The cast stays, so that the next episode goes to the TV as well.
+        cast::End::Finished => (playing.on_event)(PlayerEvent::Ended),
+        cast::End::Stopped => back_to_computer(app, playing, true),
+        cast::End::Failed(message) => {
+            back_to_computer(app, playing, true);
+            let _ = app.emit("message", message);
+        }
+    }
+}
+
+/// Goes on in mpv from where the TV was.
+fn back_to_computer(app: &AppHandle, playing: &mut Playing, paused: bool) {
+    let Some(cast) = playing.cast.take() else { return };
+    let _ = playing.player.seek_to(cast.position() as f64);
+    drop(cast);
+    playing.casting.store(false, Ordering::Release);
+    let _ = app.emit("cast", None::<CastState>);
+    let _ = playing.player.set_paused(paused);
+    (playing.on_event)(PlayerEvent::Paused(paused));
+    let volume = playing.player.core().get_string("volume").and_then(|v| v.parse::<f64>().ok());
+    if let Some(volume) = volume {
+        (playing.on_event)(PlayerEvent::Volume(mpv::clamp_volume(volume)));
+    }
+}
+
+#[tauri::command]
+pub async fn cast_devices(app: AppHandle) -> Result<Vec<CastDevice>, String> {
+    work(app, |_, s| {
+        stream_server::ensure(s);
+        cast::devices(&s.server())
+    })
+    .await
+}
+
+/// Casts the playing video to a TV, or brings it back to this computer.
+#[tauri::command]
+pub async fn cast_to(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    work(app, move |app, s| {
+        let device = match id {
+            Some(id) => Some(
+                cast::devices(&s.server())?
+                    .into_iter()
+                    .find(|d| d.id == id)
+                    .ok_or("This TV can't be found any more.")?,
+            ),
+            None => None,
+        };
+        let mut playing = lock(&s.playing);
+        let Some(playing) = playing.as_mut() else { return Ok(()) };
+        let Some(device) = device else {
+            back_to_computer(app, playing, false);
+            return Ok(());
+        };
+        let before = playing.cast.take();
+        let start_s = match &before {
+            Some(cast) => cast.position() as f64,
+            None => playing
+                .player
+                .core()
+                .get_string("time-pos")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0.0),
+        };
+        begin_cast(app, s, playing, device, start_s, before)
+    })
+    .await
+}
+
 async fn control(
     app: AppHandle,
+    on_tv: cast::Action,
     action: impl FnOnce(&Player) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     work(app, |_, s| {
         lock(&s.playing)
             .as_ref()
-            .map_or(Ok(()), |Playing { player, .. }| action(player))
+            .map_or(Ok(()), |Playing { player, cast, .. }| match cast {
+                Some(cast) => {
+                    cast.send(on_tv);
+                    Ok(())
+                }
+                None => action(player),
+            })
     })
     .await
 }
 
 #[tauri::command]
 pub async fn toggle_pause(app: AppHandle) -> Result<(), String> {
-    control(app, Player::toggle_pause).await
+    control(app, cast::Action::Toggle, Player::toggle_pause).await
 }
 
 #[tauri::command]
 pub async fn seek_by(app: AppHandle, seconds: f64) -> Result<(), String> {
-    control(app, move |p| p.seek_by(seconds)).await
+    control(app, cast::Action::SeekBy(seconds), move |p| p.seek_by(seconds)).await
 }
 
 #[tauri::command]
 pub async fn seek_to(app: AppHandle, seconds: f64) -> Result<(), String> {
-    control(app, move |p| p.seek_to(seconds)).await
+    control(app, cast::Action::SeekTo(seconds), move |p| p.seek_to(seconds)).await
 }
 
 #[tauri::command]
@@ -879,6 +1058,10 @@ pub async fn set_volume(app: AppHandle, percent: f64) -> Result<(), String> {
             return Err("Invalid volume.".into());
         }
         let clamped = mpv::clamp_volume(percent);
+        if let Some(Playing { cast: Some(cast), .. }) = lock(&s.playing).as_ref() {
+            cast.send(cast::Action::Volume(percent));
+            return Ok(());
+        }
         let _ = s.store.set_pref("volume", &clamped.to_string());
         lock(&s.playing)
             .as_ref()

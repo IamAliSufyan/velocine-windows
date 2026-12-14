@@ -2,7 +2,7 @@
 // Usage: node drive.mjs <app.exe> <folder for the pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const [exe, folder] = process.argv.slice(2);
@@ -333,16 +333,80 @@ await step('sound', async () => {
   expect('the sound track changes', true);
 });
 await step('speed', async () => {
+  const setSpeed = (v) => page.run(`(() => {
+    const i = document.querySelector('.player-panel input[type=range]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(String(v))});
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const shown = (text) => until(`${text} speed`, () => page.run(`document.querySelector('.speed-value')?.innerText.trim() === ${JSON.stringify(text)}`));
   await page.key('s', 83);
-  await choose('1.5');
-  await until('1.5x speed', () => active('1.5'));
+  await until('the speed slider', () => has('.player-panel input[type=range]'));
+  await setSpeed(1.5);
+  await shown('1.5x');
   const from = await page.seconds();
   await sleep(4000);
   expect('1.5x speed is faster', (await page.seconds()) - from >= 5);
+  await setSpeed(4);
+  await shown('4x');
   picture('24-playback', '-Video');
+  await setSpeed(1);
+  await shown('1x');
+  await page.key(...ESC);
+  await until('the speed panel to close', async () => !(await has('.player-panel')));
+});
+await step('picture size', async () => {
+  await page.wakeMouse();
+  const label = () => page.run(`document.querySelector('[aria-label^="Picture:"]')?.getAttribute('aria-label')`);
+  const first = await label();
+  let prev = first;
+  for (let i = 0; i < 5; i++) {
+    await page.click('[aria-label^="Picture:"]');
+    const next = await until('the next picture size', async () => {
+      const now = await label();
+      return now && now !== prev ? now : false;
+    });
+    expect(`picture size changed to ${next} without a panel`, !(await has('.player-panel')));
+    if (i === 0) picture('24b-picture', '-Video');
+    prev = next;
+  }
+  expect('picture size cycles back after five clicks', prev === first);
+});
+await step('cast', async () => {
+  const tv = () => fetch('http://127.0.0.1:11470/test/tv').then((r) => r.json());
+  await page.key('t', 84);
+  await until('Test TV in the cast panel', () => page.run(`document.querySelector('.player-panel')?.innerText.includes('Test TV')`));
+  expect('Test TV is listed and VLC is not', await page.run(`!document.querySelector('.player-panel').innerText.includes('VLC')`));
+  picture('24c-cast-list', '-Video');
+  const at = await page.seconds();
+  await choose('Test TV');
+  await page.see('Playing on this TV');
+  picture('24d-casting');
+  const load = await until('the TV load', async () => (await tv()).log.findLast((c) => typeof c.source === 'string'));
+  expect('the TV got the video and position', load.source.startsWith('http://127.0.0.1:11470/') && Math.abs(load.time / 1000 - at) < 15);
+  let seen = (await tv()).log.length;
+  await page.key(' ', 32);
+  await until('the TV pause', async () => (await tv()).log.slice(seen).some((c) => c.paused === true));
+  expect('Space pauses the TV', true);
+  seen = (await tv()).log.length;
+  await page.key(' ', 32);
+  await until('the TV resume', async () => (await tv()).log.slice(seen).some((c) => c.paused === false));
+  expect('Space resumes the TV', true);
+  seen = (await tv()).log.length;
+  await page.key('ArrowRight', 39);
+  await until('the TV seek', async () => (await tv()).log.slice(seen).some((c) => typeof c.time === 'number' && c.time > load.time));
+  expect('Right seeks on the TV', true);
+  const tvAt = (await tv()).status.time / 1000;
+  seen = (await tv()).log.length;
+  await page.run(`[...document.querySelectorAll('.casting button')].find((b) => b.innerText.trim() === 'Play on this computer').click()`);
+  await until('the TV stop', async () => (await tv()).log.slice(seen).some((c) => c.stop === true));
+  await until('casting to end', async () => !(await has('.casting')));
+  await until('the local video near the TV position', async () => Math.abs((await page.seconds()) - tvAt) < 15);
+  const resumed = await page.seconds();
+  await sleep(2000);
+  expect('stopping cast continues locally from the TV position', (await page.seconds()) > resumed);
 });
 await step('seek picture', async () => {
-  await page.key(...ESC);
+  if (await has('.player-panel')) await page.key(...ESC);
   await page.wakeMouse();
   await page.hoverSeek(0.5);
   await until('the seek picture', () => has('.seek-bubble-img'), 30);
@@ -690,5 +754,53 @@ await step('profiles', async () => {
 });
 await page.key('1', 49, CTRL);
 await page.home();
+await step('server starts by itself', async () => {
+  const dir = join(process.env.LOCALAPPDATA, 'Programs', 'Stremio');
+  if (existsSync(dir)) throw new Error(`${dir} already exists`);
+  const streamServer = async (on) => {
+    const res = await fetch(`https://api.strem.io/test/stream-server?on=${on ? 1 : 0}`, { method: 'POST' });
+    if (!res.ok) throw new Error(`stream-server?on=${on ? 1 : 0} returned ${res.status}`);
+  };
+  const fakePid = async () => {
+    const data = await fetch('http://127.0.0.1:11470/settings').then((r) => r.json());
+    return data?.fake ? data.pid : false;
+  };
+  const killFake = () => {
+    try {
+      execFileSync('taskkill', ['/F', '/IM', 'stremio-runtime.exe'], { stdio: 'ignore' });
+    } catch {}
+  };
+  let created = false;
+  try {
+    mkdirSync(dir, { recursive: true });
+    created = true;
+    copyFileSync(process.execPath, join(dir, 'stremio-runtime.exe'));
+    writeFileSync(
+      join(dir, 'server.js'),
+      "require('node:http').createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ values: {}, fake: true, pid: process.pid })); }).listen(11470, '127.0.0.1');\n",
+    );
+    await streamServer(false);
+    const first = await until('the app to start the server', fakePid, 40);
+    killFake();
+    const second = await until('the app to restart the server', async () => {
+      const p = await fakePid();
+      return p && p !== first ? p : false;
+    }, 40);
+    expect('the app starts and restarts the streaming server by itself', !!first && !!second && first !== second);
+  } finally {
+    if (created) {
+      rmSync(join(dir, 'server.js'), { force: true });
+      for (let i = 0; i < 20; i++) {
+        killFake();
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {}
+        if (!existsSync(dir)) break;
+        await sleep(250);
+      }
+    }
+    await until('test listener reopened', () => streamServer(true).then(() => true), 10).catch((e) => console.log(`cleanup: ${e.message}`));
+  }
+});
 await page.close();
 if (failed.length) throw new Error(`Failed steps: ${failed.join(', ')}`);

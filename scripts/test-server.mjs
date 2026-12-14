@@ -26,6 +26,64 @@ const pattern = media('test-pattern.mp4');
 // 330 s with two sound tracks, two subtitle tracks and three chapters.
 const tracks = media('test-tracks.mkv');
 let slow = false; // POST /test/slow?on=1: videos arrive at 20 KB/s, so a download can be watched, paused and left running
+const TV_LENGTH = 330_000;
+const tv = { state: 0, source: null, paused: false, volume: 1, base: 0, since: 0, length: 0 };
+const tvLog = [];
+
+function tvStatus() {
+  let time = tv.base;
+  if (tv.state === 3) {
+    time += Date.now() - tv.since;
+    if (tv.length > 0 && time >= tv.length) {
+      time = tv.length;
+      tv.base = tv.length;
+      tv.state = 6;
+      tv.paused = false;
+    }
+  }
+  return { time: Math.round(time), length: tv.length, paused: tv.paused, state: tv.state, volume: tv.volume, source: tv.source };
+}
+
+function tvCommand(body) {
+  tvLog.push(body);
+  const now = tvStatus();
+  tv.base = now.time;
+  tv.since = Date.now();
+  if (body?.stop === true) {
+    tv.state = 5;
+    tv.source = null;
+    tv.paused = false;
+    tv.base = 0;
+    return tvStatus();
+  }
+  if (body && typeof body.source === 'string') {
+    tv.source = body.source;
+    tv.length = TV_LENGTH;
+    tv.base = Math.max(0, Math.min(TV_LENGTH, Number(body.time) || 0));
+    tv.since = Date.now();
+    tv.paused = false;
+    tv.state = tv.base >= TV_LENGTH ? 6 : 3;
+    return tvStatus();
+  }
+  if (typeof body?.time === 'number') {
+    const max = tv.length || TV_LENGTH;
+    tv.base = Math.max(0, Math.min(max, body.time));
+    tv.since = Date.now();
+    if (tv.length > 0 && tv.base >= tv.length) tv.state = 6;
+    else if (tv.state === 6) tv.state = tv.paused ? 4 : 3;
+  }
+  if (typeof body?.paused === 'boolean') {
+    tv.paused = body.paused;
+    if (tv.state === 3 || tv.state === 4) {
+      tv.state = body.paused ? 4 : 3;
+      tv.since = Date.now();
+    }
+  }
+  if (typeof body?.volume === 'number') {
+    tv.volume = Math.max(0, Math.min(1, body.volume));
+  }
+  return tvStatus();
+}
 
 const httpsOrigin = (host) => (httpsPort === 443 ? `https://${host}` : `https://${host}:${httpsPort}`);
 const CINEMETA = httpsOrigin('v3-cinemeta.strem.io');
@@ -501,6 +559,13 @@ async function handleHttps(req, res) {
   if (req.method === 'GET' && path === '/test/log') {
     return sendJson(res, 200, [...changedLibrary.values()]);
   }
+  if (req.method === 'GET' && path === '/test/tv') {
+    return sendJson(res, 200, { log: tvLog, status: tvStatus() });
+  }
+  if (req.method === 'POST' && path === '/test/stream-server') {
+    await setStreamServer(url.searchParams.get('on') === '1');
+    return sendJson(res, 200, { on: httpServer.listening });
+  }
 
   // IntroDB: only season 2, episode 1 of the test series has a timed intro.
   if (req.method === 'GET' && path === '/segments') {
@@ -690,6 +755,27 @@ async function handleHttp(req, res) {
   if (req.method === 'GET' && path === '/test/log') {
     return sendJson(res, 200, [...changedLibrary.values()]);
   }
+  if (req.method === 'GET' && path === '/test/tv') {
+    return sendJson(res, 200, { log: tvLog, status: tvStatus() });
+  }
+  if (req.method === 'GET' && (path === '/casting' || path === '/casting/')) {
+    return sendJson(res, 200, [
+      { id: 'test-tv', name: 'Test TV', type: 'chromecast' },
+      { id: 'vlc', name: 'VLC', type: 'external' },
+    ]);
+  }
+  if (path === '/casting/test-tv/player') {
+    if (req.method === 'GET') return sendJson(res, 200, tvStatus());
+    if (req.method === 'POST') {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch {
+        return sendJson(res, 400, { error: 'Invalid JSON' });
+      }
+      return sendJson(res, 200, tvCommand(body));
+    }
+  }
   let m;
   if (req.method === 'GET' && /^\/[0-9a-fA-F]+\/\d+\/stats\.json$/.test(path)) {
     return sendJson(res, 200, { downloadSpeed: 2_500_000, peers: 12 });
@@ -735,8 +821,23 @@ const httpServer = http.createServer((req, res) => {
   });
 });
 
-await Promise.all([
-  new Promise((ok, no) => httpsServer.once('error', no).listen(httpsPort, '127.0.0.1', ok)),
-  new Promise((ok, no) => httpServer.once('error', no).listen(httpPort, '127.0.0.1', ok)),
-]);
+function listen(server, port) {
+  return new Promise((ok, no) => {
+    const onError = (e) => { server.off('listening', onListening); no(e); };
+    const onListening = () => { server.off('error', onError); ok(); };
+    server.once('error', onError).once('listening', onListening).listen(port, '127.0.0.1');
+  });
+}
+
+async function setStreamServer(on) {
+  if (on) {
+    if (!httpServer.listening) await listen(httpServer, httpPort);
+  } else if (httpServer.listening) {
+    const closed = new Promise((ok) => httpServer.close(ok));
+    httpServer.closeAllConnections();
+    await closed;
+  }
+}
+
+await Promise.all([listen(httpsServer, httpsPort), listen(httpServer, httpPort)]);
 console.log(`ready https=127.0.0.1:${httpsPort} http=127.0.0.1:${httpPort}`);

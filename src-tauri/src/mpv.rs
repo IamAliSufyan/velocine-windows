@@ -462,6 +462,10 @@ impl Player {
         self.core.command(&["loadfile", source])
     }
 
+    pub fn set_paused(&self, on: bool) -> Result<(), String> {
+        self.core.command(&["set", "pause", if on { "yes" } else { "no" }])
+    }
+
     pub fn toggle_pause(&self) -> Result<(), String> {
         self.core.command(&["cycle", "pause"])
     }
@@ -667,7 +671,7 @@ pub fn clamp_volume(percent: f64) -> u64 {
 
 pub fn clamp_speed(rate: f64) -> f64 {
     if rate.is_finite() {
-        (rate.clamp(0.25, 3.0) * 100.0).round() / 100.0
+        (rate.clamp(0.25, 4.0) * 100.0).round() / 100.0
     } else {
         1.0
     }
@@ -1201,7 +1205,7 @@ mod tests {
         );
         assert_eq!(
             setting_commands(&PlayerSetting::Speed(9.0), &mut af).unwrap(),
-            vec![vec!["set", "speed", "3"]]
+            vec![vec!["set", "speed", "4"]]
         );
         assert_eq!(
             setting_commands(&PlayerSetting::Speed(0.01), &mut af).unwrap(),

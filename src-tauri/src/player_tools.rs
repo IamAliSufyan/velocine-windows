@@ -495,7 +495,7 @@ mod tests {
 
         assert_eq!(parse_pref_speed(None), 1.0);
         assert_eq!(parse_pref_speed(Some("1.5")), 1.5);
-        assert_eq!(parse_pref_speed(Some("5.0")), 3.0);
+        assert_eq!(parse_pref_speed(Some("5.0")), 4.0);
         assert_eq!(parse_pref_speed(Some("0.1")), 0.25);
 
         let now = 1_765_300_000_000;

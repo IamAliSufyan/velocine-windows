@@ -4546,6 +4546,7 @@ dependencies = [
  "trash",
  "ureq",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]

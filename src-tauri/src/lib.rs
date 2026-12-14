@@ -1,5 +1,6 @@
 mod browse;
 mod calendar;
+mod cast;
 mod commands;
 mod http;
 mod local;
@@ -9,6 +10,7 @@ mod player_tools;
 mod profiles;
 mod secret;
 mod skip;
+mod stream_server;
 mod store;
 mod stremio;
 mod taskbar;
@@ -45,6 +47,7 @@ pub fn run() {
             let key = if locked { None } else { profiles::load_key(&store) };
             app.manage(State::new(store, key, locked, file));
             app.manage(updates::Updates::default());
+            stream_server::keep_running(app.handle().clone());
             downloads::on_startup(app.handle());
             Ok(())
         })
@@ -105,6 +108,8 @@ pub fn run() {
             commands::play_file,
             commands::play_source,
             commands::play_local,
+            commands::cast_devices,
+            commands::cast_to,
             commands::close_player,
             commands::toggle_pause,
             commands::seek_by,
@@ -146,6 +151,7 @@ pub fn run() {
         .expect("Velocine could not start")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                app.state::<State>().keeper.stop();
                 updates::on_exit(app);
             }
         });

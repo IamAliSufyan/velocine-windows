@@ -16,6 +16,7 @@ $hostsMarker = '# velocine-test'
 $tempDir = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
 $pfx = Join-Path $tempDir 'velocine-test.pfx'
 $cer = Join-Path $tempDir 'velocine-test.cer'
+$pem = Join-Path $tempDir 'velocine-test.pem'
 $pfxPass = [guid]::NewGuid().ToString('N')
 $policy = 'HKLM:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
 
@@ -32,6 +33,7 @@ try {
   # Node 22 OpenSSL 3 rejects legacy TripleDES-SHA1 PFX files by default.
   Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $securePass -CryptoAlgorithmOption AES256_SHA256 | Out-Null
   Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+  Set-Content $pem "-----BEGIN CERTIFICATE-----`n$([Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks'))`n-----END CERTIFICATE-----" -Encoding ascii
   Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\Root' | Out-Null
 
   $existing = @(Get-Content $hostsFile | Where-Object { $_ -notmatch [regex]::Escape($hostsMarker) })
@@ -67,8 +69,10 @@ try {
   # WebView2 ignores its environment variable in programs run as administrator, as on GitHub, but follows this policy.
   New-Item $policy -Force | Out-Null
   Set-ItemProperty $policy 'velocine-windows.exe' '--remote-debugging-port=9222'
+  $env:NODE_EXTRA_CA_CERTS = $pem
   node "$PSScriptRoot/drive.mjs" $exe $proof
   $used = $LASTEXITCODE
+  Remove-Item Env:NODE_EXTRA_CA_CERTS -ErrorAction SilentlyContinue
   Remove-Item $policy -ErrorAction SilentlyContinue
   if ($used) {
     Get-Process velocine-windows -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -116,7 +120,8 @@ try {
     Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
   }
-  Remove-Item $pfx, $cer -Force -ErrorAction SilentlyContinue
+  Remove-Item Env:NODE_EXTRA_CA_CERTS -ErrorAction SilentlyContinue
+  Remove-Item $pfx, $cer, $pem -Force -ErrorAction SilentlyContinue
 }
 
 if ($used) { throw 'Using the app failed, see above.' }

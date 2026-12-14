@@ -235,6 +235,11 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
 
   const checkServer = useCallback(() => void api.serverOnline().then(setOnline, () => setOnline(false)), []);
 
+  useEffect(() => {
+    const stop = listen<boolean>('server-online', ({ payload }) => setOnline(payload));
+    return () => void stop.then((s) => s());
+  }, []);
+
   const pickTheme = useCallback((id: string) => updatePref('theme', id), [updatePref]);
   const toggleRail = useCallback(() => updatePref('rail', narrow ? 'wide' : 'narrow'), [narrow, updatePref]);
 

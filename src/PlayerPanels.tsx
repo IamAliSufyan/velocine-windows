@@ -1,9 +1,8 @@
 import { Check, Minus, Plus, X } from 'lucide-preact';
 import type { ComponentChildren, RefObject } from 'preact';
-import type { AddonSubtitle, AudioDevice, FitMode, PlayerStats, Track } from './api';
+import type { AddonSubtitle, AudioDevice, CastDevice, PlayerStats, Track } from './api';
 import {
   buildStatsRows,
-  FIT_MODES,
   formatAudioTrack,
   formatDelay,
   formatSpeed,
@@ -408,53 +407,56 @@ export function AudioPanel(props: {
   );
 }
 
-export function PlaybackPanel(props: {
-  settings: PlayerSettings;
-  onSpeed: (speed: number) => void;
-  onFit: (fit: FitMode) => void;
-}) {
+export function SpeedPanel(props: { speed: number; onSpeed: (speed: number) => void }) {
   return (
-    <>
-      <div class="panel-section">
-        <div class="panel-section-title">Speed</div>
-        <div class="choice-grid">
-          {SPEEDS.map((rate) => {
-            const active = Math.abs(props.settings.speed - rate) < 0.01;
-            return (
-              <button
-                key={rate}
-                type="button"
-                class={`choice-btn ${active ? 'active' : ''}`}
-                aria-pressed={active}
-                onClick={() => props.onSpeed(rate)}
-              >
-                {formatSpeed(rate)}
-              </button>
-            );
-          })}
-        </div>
+    <div class="speed-panel">
+      <output class="speed-value">{formatSpeed(props.speed)}</output>
+      <RangeRow
+        label="Speed"
+        value={props.speed}
+        min={SPEEDS[0]}
+        max={SPEEDS[SPEEDS.length - 1]}
+        step={0.05}
+        display={formatSpeed(props.speed)}
+        onChange={props.onSpeed}
+      />
+      <div class="speed-ends" aria-hidden="true">
+        <span>{formatSpeed(SPEEDS[0])}</span>
+        <span>{formatSpeed(SPEEDS[SPEEDS.length - 1])}</span>
       </div>
+    </div>
+  );
+}
 
-      <div class="panel-section panel-divider">
-        <div class="panel-section-title">Picture</div>
-        <div class="choice-grid">
-          {FIT_MODES.map((mode) => {
-            const active = props.settings.fit === mode.value;
-            return (
-              <button
-                key={mode.value}
-                type="button"
-                class={`choice-btn ${active ? 'active' : ''}`}
-                aria-pressed={active}
-                onClick={() => props.onFit(mode.value)}
-              >
-                {mode.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </>
+export function CastPanel(props: {
+  devices: CastDevice[] | null;
+  error: string;
+  active: string | null;
+  onPick: (id: string | null) => void;
+}) {
+  if (props.error) return <p class="panel-empty">{props.error}</p>;
+  if (!props.devices) return <p class="panel-empty">Looking for TVs…</p>;
+  if (!props.devices.length) {
+    return <p class="panel-empty">No TV found. It has to be on, and on the same network as this computer.</p>;
+  }
+  return (
+    <div class="panel-section">
+      {[{ id: null, name: 'This computer' }, ...props.devices].map((device) => {
+        const active = props.active === device.id;
+        return (
+          <button
+            key={device.id ?? ''}
+            type="button"
+            class={`panel-option ${active ? 'active' : ''}`}
+            aria-pressed={active}
+            onClick={() => props.onPick(device.id)}
+          >
+            <span class="option-main">{device.name}</span>
+            {active && <Check size={16} class="option-check" />}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
