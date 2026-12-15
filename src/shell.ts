@@ -3,11 +3,12 @@
 export type Page =
   | { name: 'home' | 'discover' | 'library' | 'downloads' | 'calendar' | 'addons' | 'settings' | 'signin' }
   | { name: 'search'; query: string }
-  | { name: 'title'; type: string; id: string; title: string; videoId?: string | null; autoPlay?: boolean };
+  | { name: 'title'; type: string; id: string; title: string; videoId?: string | null };
 
 export interface History {
   pages: Page[];
   at: number;
+  autoPlay?: boolean;
 }
 
 export const newHistory = (page: Page): History => ({ pages: [page], at: 0 });
@@ -16,16 +17,22 @@ export const canGoBack = (h: History) => h.at > 0;
 export const canGoForward = (h: History) => h.at < h.pages.length - 1;
 
 /** Opens a page; whatever was ahead is forgotten. Opening the page already shown changes nothing. */
-export function open(h: History, page: Page): History {
+export function open(h: History, page: Page, autoPlay?: boolean): History {
   if (samePage(current(h), page)) return h;
   const pages = [...h.pages.slice(0, h.at + 1), page].slice(-50);
-  return { pages, at: pages.length - 1 };
+  return autoPlay && page.name === 'title' ? { pages, at: pages.length - 1, autoPlay: true } : { pages, at: pages.length - 1 };
 }
 
 export function move(h: History, step: 1 | -1): History {
   const at = h.at + step;
-  return at < 0 || at >= h.pages.length ? h : { ...h, at };
+  return at < 0 || at >= h.pages.length ? h : { pages: h.pages, at };
 }
+
+/** Whether the current title page should auto-play on mount (once per Play press). */
+export const shouldAutoPlay = (h: History) => Boolean(h.autoPlay && current(h).name === 'title');
+
+/** Clears a pending one-shot auto-play without changing history entries or position. */
+export const consumeAutoPlay = (h: History): History => (h.autoPlay ? { pages: h.pages, at: h.at } : h);
 
 function samePage(a: Page, b: Page) {
   if (a.name !== b.name) return false;

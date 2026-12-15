@@ -47,7 +47,7 @@ import { ProfileButton, ProfileGate } from './Profiles';
 import { SearchPage } from './SearchPage';
 import { Settings } from './Settings';
 import { normalizeSkipMode, normalizeSkipStep } from './playerHelpers';
-import { canGoBack, canGoForward, current, move, newHistory, open, type Page, THEMES, themeById } from './shell';
+import { canGoBack, canGoForward, consumeAutoPlay, current, move, newHistory, open, type Page, shouldAutoPlay, THEMES, themeById } from './shell';
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
 import { toast, ToastHost } from './Toast';
@@ -196,12 +196,12 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     };
   }, [refreshDownloads]);
 
-  const go = useCallback((to: Page) => {
+  const go = useCallback((to: Page, autoPlay?: boolean) => {
     if (pageElement.current) {
       scrollMap.current.set(historyAtRef.current, pageElement.current.scrollTop);
     }
     setHistory((h) => {
-      const next = open(h, to);
+      const next = open(h, to, autoPlay);
       if (next !== h) {
         for (const idx of scrollMap.current.keys()) {
           if (idx >= next.at) scrollMap.current.delete(idx);
@@ -412,16 +412,25 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
     };
   }, [history.at, page]);
 
+  // Consume one-shot autoPlay after TitlePage mounts so closing the player or Back/Forward won't replay.
+  useEffect(() => {
+    if (!playing && !profiles.locked && shouldAutoPlay(history)) {
+      setHistory(consumeAutoPlay);
+    }
+  }, [playing, profiles.locked, history]);
+
   const openTitle = useCallback(
     (t: api.Title, opts?: { videoId?: string | null; autoPlay?: boolean }) => {
-      go({
-        name: 'title',
-        type: t.type,
-        id: t.id,
-        title: t.name,
-        videoId: opts?.videoId ?? null,
-        autoPlay: opts?.autoPlay,
-      });
+      go(
+        {
+          name: 'title',
+          type: t.type,
+          id: t.id,
+          title: t.name,
+          videoId: opts?.videoId ?? null,
+        },
+        opts?.autoPlay,
+      );
     },
     [go],
   );
@@ -942,7 +951,7 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
             id={page.id}
             name={page.title}
             initialVideoId={page.videoId}
-            autoPlay={page.autoPlay}
+            autoPlay={shouldAutoPlay(history)}
             lib={lib}
             downloads={downloadsStore}
             onOpenDownloads={() => go({ name: 'downloads' })}
