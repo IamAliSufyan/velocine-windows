@@ -30,6 +30,7 @@ import { friendlyError } from './pages';
 import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
   chapterAt,
+  subtitlePositionForControls,
   segmentAt,
   type SkipMode,
   skipSegments,
@@ -62,7 +63,6 @@ import { clock } from './shell';
 import { toast } from './Toast';
 
 const REST_AFTER = 2500;
-const CONTROLS_HEIGHT = 90;
 const FEEDBACK_MS = 900;
 const HOVER_DELAY_MS = 120;
 const TIME_LEFT_KEY = 'velocine.player.timeLeft';
@@ -158,6 +158,7 @@ export function Player(props: {
 
   const [full, setFull] = useState(false);
   const [mini, setMini] = useState(false);
+  const [playerGeometry, setPlayerGeometry] = useState(0);
   const [resting, setResting] = useState(false);
   const [overBars, setOverBars] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
@@ -256,6 +257,8 @@ export function Player(props: {
   fullRef.current = full;
   const miniRef = useRef(mini);
   miniRef.current = mini;
+  const playerRootRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const upNextRef = useRef(upNext);
   upNextRef.current = upNext;
   const upNextRefusedRef = useRef(upNextRefused);
@@ -670,14 +673,26 @@ export function Player(props: {
     return () => clearTimeout(restTimer.current);
   }, [keepShown]);
 
-  // Subtitles move up while the controls are on the picture. In their own panel they show the chosen height.
-  const barShown = (!resting || keepShown) && !mini && panel?.kind !== 'subtitles';
+  // Subtitles move up while the controls are on the picture, also while the Subtitles panel is open.
+  const barShown = (!resting || keepShown) && !mini && !casting;
   useEffect(() => {
-    if (!loaded) return;
+    const player = playerRootRef.current;
+    const controls = controlsRef.current;
+    if (!player || !controls || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setPlayerGeometry((v) => v + 1));
+    observer.observe(player);
+    observer.observe(controls);
+    return () => observer.disconnect();
+  }, [mini]);
+  useEffect(() => {
+    if (!loaded || casting) return;
     const chosen = 100 - settings.subtitleHeight;
-    const aboveBar = Math.round(100 - (CONTROLS_HEIGHT / innerHeight) * 100);
-    void api.playerSet({ kind: 'subtitlePosition', value: barShown ? Math.min(chosen, aboveBar) : chosen });
-  }, [loaded, barShown, settings.subtitleHeight]);
+    const player = playerRootRef.current?.getBoundingClientRect();
+    // The seek bar, not the fade above it.
+    const controls = controlsRef.current?.firstElementChild?.getBoundingClientRect();
+    const value = subtitlePositionForControls(chosen, barShown, controls && player ? controls.top - player.top : 0, player?.height ?? 0);
+    void api.playerSet({ kind: 'subtitlePosition', value });
+  }, [loaded, barShown, settings.subtitleHeight, casting, playerGeometry]);
 
   // Listen to player events once for the lifetime of the Player mount, and clean up on unmount.
   useEffect(() => {
@@ -1287,6 +1302,7 @@ export function Player(props: {
 
   return (
     <div
+      ref={playerRootRef}
       class={`player ${hide ? 'resting' : ''}`}
       onMouseMove={wake}
       onMouseDown={(e) => {
@@ -1506,6 +1522,7 @@ export function Player(props: {
 
       <div
         class="controls"
+        ref={controlsRef}
         onMouseEnter={() => setOverBars(true)}
         onMouseLeave={() => setOverBars(false)}
       >

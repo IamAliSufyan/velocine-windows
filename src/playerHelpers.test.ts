@@ -5,6 +5,7 @@ import {
   chapterAt,
   segmentAt,
   skipSegments,
+  subtitlePositionForControls,
   clampBubbleX,
   cleanAudioCodec,
   cleanSubtitleCodec,
@@ -434,5 +435,27 @@ describe('skipping the intro', () => {
   });
   it('leaves a long first chapter called Intro alone', () => {
     expect(skipSegments([{ title: 'Intro', time: 0 }, { title: 'Two', time: 900 }], 1800, [])).toEqual([]);
+  });
+});
+
+describe('subtitlePositionForControls', () => {
+  it('uses the chosen height while controls are hidden', () => {
+    expect(subtitlePositionForControls(100, false, 700, 800)).toBe(100);
+  });
+
+  it('raises bottom subtitles above visible controls at 0%', () => {
+    expect(subtitlePositionForControls(100, true, 700, 800)).toBe(87.5);
+  });
+
+  it('leaves a chosen height already above the controls unchanged', () => {
+    expect(subtitlePositionForControls(80, true, 700, 800)).toBe(80);
+  });
+
+  it('clamps controls to the top in a tiny window', () => {
+    expect(subtitlePositionForControls(100, true, 0, 120)).toBe(0);
+  });
+
+  it('uses measured fullscreen geometry', () => {
+    expect(subtitlePositionForControls(100, true, 980, 1080)).toBeCloseTo(90.74);
   });
 });

@@ -18,6 +18,13 @@ export const UP_NEXT_WINDOW = 30;
 export const HOVER_STEP_SECONDS = 10;
 export const PREVIOUS_RESTART_SECONDS = 10;
 
+/** mpv subtitle positions are percentages from the top (100 is the bottom); controlsTop is measured from the player top. */
+export function subtitlePositionForControls(chosen: number, visible: boolean, controlsTop: number, playerHeight: number): number {
+  if (!visible || playerHeight <= 0) return chosen;
+  const aboveControls = Math.max(0, Math.min(100, (controlsTop / playerHeight) * 100));
+  return Math.min(chosen, aboveControls);
+}
+
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4] as const;
 
 export const FIT_MODES: readonly { value: FitMode; label: string }[] = [
