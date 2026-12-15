@@ -1,10 +1,10 @@
 // Local stand-in for Stremio's HTTPS endpoints and the 127.0.0.1 streaming server, for automated checks.
 // Usage: node test-server.mjs <pfx file> <pfx password> [https port=443] [http port=11470]
 import { randomBytes } from 'node:crypto';
-import { createReadStream, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import { resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 // Node's test runner discovers test-*.mjs; exit cleanly when run by `node --test scripts/` without CLI args.
@@ -25,7 +25,51 @@ const media = (name) => {
 const pattern = media('test-pattern.mp4');
 // 330 s with two sound tracks, two subtitle tracks and three chapters.
 const tracks = media('test-tracks.mkv');
-let slow = false; // POST /test/slow?on=1: videos arrive at 20 KB/s, so a download can be watched, paused and left running
+const SHOWCASE_MODE = process.env.SHOWCASE_MODE === '1' || process.env.SHOWCASE_MODE === 'true';
+const SHOWCASE_POSTERS_DIR = process.env.SHOWCASE_POSTERS_DIR ? resolve(process.env.SHOWCASE_POSTERS_DIR) : null;
+const SHOWCASE_CLIP = process.env.SHOWCASE_CLIP ? resolve(process.env.SHOWCASE_CLIP) : null;
+const SHOWCASE_IDS = ['tt0063350', 'tt0017925', 'tt0013442'];
+
+function detectImageType(buf) {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif';
+  return 'image/jpeg';
+}
+
+const showcasePosters = new Map();
+let showcaseVideo = null;
+if (SHOWCASE_MODE) {
+  if (!SHOWCASE_POSTERS_DIR || !existsSync(SHOWCASE_POSTERS_DIR)) {
+    throw new Error(`SHOWCASE_POSTERS_DIR is required in SHOWCASE_MODE (got ${SHOWCASE_POSTERS_DIR ?? 'unset'})`);
+  }
+  for (const id of SHOWCASE_IDS) {
+    const candidate = [join(SHOWCASE_POSTERS_DIR, id), join(SHOWCASE_POSTERS_DIR, `${id}.img`), join(SHOWCASE_POSTERS_DIR, `${id}.jpg`)].find((p) => existsSync(p));
+    if (!candidate) throw new Error(`Missing downloaded poster for ${id} in ${SHOWCASE_POSTERS_DIR}`);
+    const data = readFileSync(candidate);
+    if (data.length === 0) throw new Error(`Downloaded poster for ${id} is empty (${candidate})`);
+    showcasePosters.set(id, { data, type: detectImageType(data) });
+  }
+  if (!SHOWCASE_CLIP || !existsSync(SHOWCASE_CLIP)) {
+    throw new Error(`SHOWCASE_CLIP is required in SHOWCASE_MODE (got ${SHOWCASE_CLIP ?? 'unset'})`);
+  }
+  showcaseVideo = {
+    name: basename(SHOWCASE_CLIP),
+    file: SHOWCASE_CLIP,
+    size: statSync(SHOWCASE_CLIP).size,
+    type: 'video/mp4',
+  };
+}
+
+let slow = false; // POST /test/slow?on=1: videos arrive at 20 KB/s (or custom bps when ?bps=N is given)
+let slowRateBps = 0;
 const TV_LENGTH = 330_000;
 const tv = { state: 0, source: null, paused: false, volume: 1, base: 0, since: 0, length: 0 };
 const tvLog = [];
@@ -88,6 +132,7 @@ function tvCommand(body) {
 const httpsOrigin = (host) => (httpsPort === 443 ? `https://${host}` : `https://${host}:${httpsPort}`);
 const CINEMETA = httpsOrigin('v3-cinemeta.strem.io');
 const LINK = httpsOrigin('link.stremio.com');
+const METAHUB = httpsOrigin('images.metahub.space');
 const STREAM_BASE = `http://127.0.0.1:${httpPort}`;
 
 const GENRES = [
@@ -116,16 +161,22 @@ const PUBLIC_FILMS = [
   ['tt0015324', 'Sherlock Jr.', '1924', '8.2', '45 min', ['Comedy', 'Action', 'Romance'], ['Buster Keaton', 'Kathryn McGuire'], 'A film projectionist dreams of stepping inside the movie to solve a theft.'],
 ];
 
+const SHOWCASE_FILMS = [
+  ['tt0063350', 'Night of the Living Dead', '1968', '7.8', '96 min', ['Horror', 'Thriller'], ['Duane Jones', "Judith O'Dea", 'Karl Hardman', 'Marilyn Eastman'], 'Strangers shelter in a rural farmhouse as the dead rise outside.'],
+  ['tt0017925', 'The General', '1926', '8.1', '78 min', ['Comedy', 'Action', 'Adventure'], ['Buster Keaton', 'Marion Mack'], 'An engineer pursues his stolen locomotive across enemy lines.'],
+  ['tt0013442', 'Nosferatu', '1922', '7.9', '94 min', ['Horror', 'Fantasy'], ['Max Schreck', 'Gustav von Wangenheim', 'Greta Schröder'], 'A real estate agent travels to a remote castle in the Carpathian Mountains.'],
+];
+
 const movies = [];
 const movieById = new Map();
 
-for (const [id, name, releaseInfo, imdbRating, runtime, genres, cast, description] of PUBLIC_FILMS) {
+for (const [id, name, releaseInfo, imdbRating, runtime, genres, cast, description] of SHOWCASE_MODE ? SHOWCASE_FILMS : PUBLIC_FILMS) {
   const m = {
     id,
     type: 'movie',
     name,
-    poster: `${CINEMETA}/img/poster/${id}.svg`,
-    background: `${CINEMETA}/img/backdrop/${id}.svg`,
+    poster: SHOWCASE_MODE ? `${METAHUB}/poster/medium/${id}/img` : `${CINEMETA}/img/poster/${id}.svg`,
+    background: SHOWCASE_MODE ? `${METAHUB}/poster/medium/${id}/img` : `${CINEMETA}/img/backdrop/${id}.svg`,
     description,
     releaseInfo,
     imdbRating,
@@ -137,25 +188,27 @@ for (const [id, name, releaseInfo, imdbRating, runtime, genres, cast, descriptio
   movieById.set(id, m);
 }
 
-for (let n = PUBLIC_FILMS.length + 1; n <= 120; n++) {
-  const id = `tt900${String(n).padStart(4, '0')}`;
-  const g1 = GENRES[(n - 1) % GENRES.length];
-  const g2 = GENRES[(n + 3) % GENRES.length];
-  const m = {
-    id,
-    type: 'movie',
-    name: `Test Film ${n}`,
-    poster: `${CINEMETA}/img/poster/${id}.svg`,
-    background: `${CINEMETA}/img/backdrop/${id}.svg`,
-    description: `Synthetic test film number ${n} for catalog paging and filtering.`,
-    releaseInfo: String(1920 + (n % 80)),
-    imdbRating: (6.0 + ((n * 7) % 30) / 10).toFixed(1),
-    runtime: `${80 + (n % 45)} min`,
-    genres: g1 === g2 ? [g1] : [g1, g2],
-    cast: [`Test Actor ${n}`, `Test Performer ${n + 1}`],
-  };
-  movies.push(m);
-  movieById.set(id, m);
+if (!SHOWCASE_MODE) {
+  for (let n = PUBLIC_FILMS.length + 1; n <= 120; n++) {
+    const id = `tt900${String(n).padStart(4, '0')}`;
+    const g1 = GENRES[(n - 1) % GENRES.length];
+    const g2 = GENRES[(n + 3) % GENRES.length];
+    const m = {
+      id,
+      type: 'movie',
+      name: `Test Film ${n}`,
+      poster: `${CINEMETA}/img/poster/${id}.svg`,
+      background: `${CINEMETA}/img/backdrop/${id}.svg`,
+      description: `Synthetic test film number ${n} for catalog paging and filtering.`,
+      releaseInfo: String(1920 + (n % 80)),
+      imdbRating: (6.0 + ((n * 7) % 30) / 10).toFixed(1),
+      runtime: `${80 + (n % 45)} min`,
+      genres: g1 === g2 ? [g1] : [g1, g2],
+      cast: [`Test Actor ${n}`, `Test Performer ${n + 1}`],
+    };
+    movies.push(m);
+    movieById.set(id, m);
+  }
 }
 
 function makeEpisodes(seriesId, seasons, perSeason) {
@@ -184,31 +237,33 @@ const series = [];
 const seriesById = new Map();
 const episodeIds = new Set();
 
-for (let n = 1; n <= 12; n++) {
-  const id = `tt990${String(n).padStart(4, '0')}`;
-  const isMain = n === 1;
-  const videos = makeEpisodes(id, isMain ? 3 : 1, isMain ? 8 : 4);
-  for (const v of videos) episodeIds.add(v.id);
-  const g1 = isMain ? 'Drama' : GENRES[(n + 2) % GENRES.length];
-  const g2 = isMain ? 'Mystery' : GENRES[(n + 6) % GENRES.length];
-  const s = {
-    id,
-    type: 'series',
-    name: `Test Series ${n}`,
-    poster: `${CINEMETA}/img/poster/${id}.svg`,
-    background: `${CINEMETA}/img/backdrop/${id}.svg`,
-    description: isMain
-      ? 'A three-season test series with twenty-four episodes.'
-      : `Synthetic test series number ${n}.`,
-    releaseInfo: isMain ? '2020-2022' : `${2018 + (n % 5)}`,
-    imdbRating: isMain ? '8.4' : (6.5 + (n % 20) / 10).toFixed(1),
-    runtime: '45 min',
-    genres: g1 === g2 ? [g1] : [g1, g2],
-    cast: [`Series Lead ${n}`, `Series Co-Star ${n}`],
-    videos,
-  };
-  series.push(s);
-  seriesById.set(id, s);
+if (!SHOWCASE_MODE) {
+  for (let n = 1; n <= 12; n++) {
+    const id = `tt990${String(n).padStart(4, '0')}`;
+    const isMain = n === 1;
+    const videos = makeEpisodes(id, isMain ? 3 : 1, isMain ? 8 : 4);
+    for (const v of videos) episodeIds.add(v.id);
+    const g1 = isMain ? 'Drama' : GENRES[(n + 2) % GENRES.length];
+    const g2 = isMain ? 'Mystery' : GENRES[(n + 6) % GENRES.length];
+    const s = {
+      id,
+      type: 'series',
+      name: `Test Series ${n}`,
+      poster: `${CINEMETA}/img/poster/${id}.svg`,
+      background: `${CINEMETA}/img/backdrop/${id}.svg`,
+      description: isMain
+        ? 'A three-season test series with twenty-four episodes.'
+        : `Synthetic test series number ${n}.`,
+      releaseInfo: isMain ? '2020-2022' : `${2018 + (n % 5)}`,
+      imdbRating: isMain ? '8.4' : (6.5 + (n % 20) / 10).toFixed(1),
+      runtime: '45 min',
+      genres: g1 === g2 ? [g1] : [g1, g2],
+      cast: [`Series Lead ${n}`, `Series Co-Star ${n}`],
+      videos,
+    };
+    series.push(s);
+    seriesById.set(id, s);
+  }
 }
 
 // For the Calendar: dates around today. In no catalog, only in the library.
@@ -274,113 +329,148 @@ function makeLibraryItem(meta, opts = {}) {
 }
 
 const mainSeries = seriesById.get('tt9900001');
-const initialLibrary = [
-  makeLibraryItem(movieById.get('tt0013442'), {
-    mtime: '2026-12-12T18:00:00.000Z',
-    lastWatched: '2026-12-12T18:00:00.000Z',
-    videoId: 'tt0013442',
-    timeOffset: 1_800_000,
-    duration: 5_640_000,
-    timeWatched: 1_800_000,
-  }),
-  makeLibraryItem(mainSeries, {
-    mtime: '2026-12-11T20:00:00.000Z',
-    lastWatched: '2026-12-11T20:00:00.000Z',
-    videoId: 'tt9900001:1:4',
-    timeOffset: 900_000,
-    duration: 2_700_000,
-    timeWatched: 900_000,
-    overallTimeWatched: 9_000_000,
-    watched: encodeWatched(mainSeries.videos.map((v) => v.id), 3),
-  }),
-  makeLibraryItem(movieById.get('tt0017136'), {
-    mtime: '2026-12-10T19:30:00.000Z',
-    lastWatched: '2026-12-10T19:30:00.000Z',
-    videoId: 'tt0017136',
-    timeOffset: 3_000_000,
-    duration: 9_180_000,
-    timeWatched: 3_000_000,
-  }),
-  makeLibraryItem(movieById.get('tt0000001'), {
-    mtime: '2026-12-09T15:00:00.000Z',
-    lastWatched: '2026-12-09T15:00:00.000Z',
-    videoId: 'tt0000001',
-    duration: 60_000,
-    timesWatched: 1,
-    flaggedWatched: 1,
-  }),
-  makeLibraryItem(movieById.get('tt0017925'), {
-    mtime: '2026-12-08T14:00:00.000Z',
-    lastWatched: '2026-12-08T14:00:00.000Z',
-    videoId: 'tt0017925',
-    duration: 4_680_000,
-    timesWatched: 1,
-    flaggedWatched: 1,
-  }),
-  makeLibraryItem(movieById.get('tt0010323'), { mtime: '2026-12-07T12:00:00.000Z' }),
-  makeLibraryItem(movieById.get('tt0000417'), {
-    mtime: '2026-12-06T12:00:00.000Z',
-    lastWatched: '2026-12-06T12:00:00.000Z',
-    videoId: 'tt0000417',
-    duration: 780_000,
-    timesWatched: 1,
-    flaggedWatched: 1,
-  }),
-  makeLibraryItem(movieById.get('tt0015864'), { mtime: '2026-12-05T12:00:00.000Z' }),
-  makeLibraryItem(movieById.get('tt0014429'), { mtime: '2026-12-04T12:00:00.000Z' }),
-  makeLibraryItem(movieById.get('tt0015648'), { mtime: '2026-12-03T12:00:00.000Z' }),
-  makeLibraryItem(movieById.get('tt0012349'), {
-    mtime: '2026-12-02T12:00:00.000Z',
-    lastWatched: '2026-12-02T12:00:00.000Z',
-    videoId: 'tt0012349',
-    duration: 4_080_000,
-    timesWatched: 1,
-    flaggedWatched: 1,
-  }),
-  makeLibraryItem(seriesById.get('tt9900002'), { mtime: '2026-12-01T12:00:00.000Z' }),
-  makeUpcoming('tt9910001', 'series', 'Weekly Test Show', [-14, -7, 0, 7, 14]),
-  makeUpcoming('tt9910002', 'series', 'Whole Season Test Show', [3, 3, 3, 3]),
-  makeUpcoming('tt9910003', 'movie', 'Coming Test Film', [5]),
-];
+const initialLibrary = SHOWCASE_MODE
+  ? [
+      makeLibraryItem(movieById.get('tt0063350'), { mtime: '2026-12-12T18:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0017925'), { mtime: '2026-12-11T18:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0013442'), { mtime: '2026-12-10T18:00:00.000Z' }),
+    ]
+  : [
+      makeLibraryItem(movieById.get('tt0013442'), {
+        mtime: '2026-12-12T18:00:00.000Z',
+        lastWatched: '2026-12-12T18:00:00.000Z',
+        videoId: 'tt0013442',
+        timeOffset: 1_800_000,
+        duration: 5_640_000,
+        timeWatched: 1_800_000,
+      }),
+      makeLibraryItem(mainSeries, {
+        mtime: '2026-12-11T20:00:00.000Z',
+        lastWatched: '2026-12-11T20:00:00.000Z',
+        videoId: 'tt9900001:1:4',
+        timeOffset: 900_000,
+        duration: 2_700_000,
+        timeWatched: 900_000,
+        overallTimeWatched: 9_000_000,
+        watched: encodeWatched(mainSeries.videos.map((v) => v.id), 3),
+      }),
+      makeLibraryItem(movieById.get('tt0017136'), {
+        mtime: '2026-12-10T19:30:00.000Z',
+        lastWatched: '2026-12-10T19:30:00.000Z',
+        videoId: 'tt0017136',
+        timeOffset: 3_000_000,
+        duration: 9_180_000,
+        timeWatched: 3_000_000,
+      }),
+      makeLibraryItem(movieById.get('tt0000001'), {
+        mtime: '2026-12-09T15:00:00.000Z',
+        lastWatched: '2026-12-09T15:00:00.000Z',
+        videoId: 'tt0000001',
+        duration: 60_000,
+        timesWatched: 1,
+        flaggedWatched: 1,
+      }),
+      makeLibraryItem(movieById.get('tt0017925'), {
+        mtime: '2026-12-08T14:00:00.000Z',
+        lastWatched: '2026-12-08T14:00:00.000Z',
+        videoId: 'tt0017925',
+        duration: 4_680_000,
+        timesWatched: 1,
+        flaggedWatched: 1,
+      }),
+      makeLibraryItem(movieById.get('tt0010323'), { mtime: '2026-12-07T12:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0000417'), {
+        mtime: '2026-12-06T12:00:00.000Z',
+        lastWatched: '2026-12-06T12:00:00.000Z',
+        videoId: 'tt0000417',
+        duration: 780_000,
+        timesWatched: 1,
+        flaggedWatched: 1,
+      }),
+      makeLibraryItem(movieById.get('tt0015864'), { mtime: '2026-12-05T12:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0014429'), { mtime: '2026-12-04T12:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0015648'), { mtime: '2026-12-03T12:00:00.000Z' }),
+      makeLibraryItem(movieById.get('tt0012349'), {
+        mtime: '2026-12-02T12:00:00.000Z',
+        lastWatched: '2026-12-02T12:00:00.000Z',
+        videoId: 'tt0012349',
+        duration: 4_080_000,
+        timesWatched: 1,
+        flaggedWatched: 1,
+      }),
+      makeLibraryItem(seriesById.get('tt9900002'), { mtime: '2026-12-01T12:00:00.000Z' }),
+      makeUpcoming('tt9910001', 'series', 'Weekly Test Show', [-14, -7, 0, 7, 14]),
+      makeUpcoming('tt9910002', 'series', 'Whole Season Test Show', [3, 3, 3, 3]),
+      makeUpcoming('tt9910003', 'movie', 'Coming Test Film', [5]),
+    ];
 
 const library = new Map(initialLibrary.map((item) => [item._id, item]));
 const changedLibrary = new Map();
 const tokens = new Set();
 
-const catalogManifest = {
-  id: 'org.velocine.test.catalog',
-  version: '1.0.0',
-  name: 'Test Catalog',
-  description: 'Local test catalog for automated checks',
-  types: ['movie', 'series'],
-  idPrefixes: ['tt'],
-  resources: ['catalog', 'meta'],
-  catalogs: [
-    {
-      type: 'movie',
-      id: 'top',
-      name: 'Popular',
-      extra: [{ name: 'search' }, { name: 'genre', options: GENRES }, { name: 'skip' }],
-    },
-    {
-      type: 'series',
-      id: 'top',
-      name: 'Popular',
-      extra: [{ name: 'search' }, { name: 'genre', options: GENRES }, { name: 'skip' }],
-    },
-  ],
-};
+const catalogManifest = SHOWCASE_MODE
+  ? {
+      id: 'org.velocine.showcase.catalog',
+      version: '1.0.0',
+      name: 'Public Domain',
+      description: 'Public domain film catalog',
+      types: ['movie'],
+      idPrefixes: ['tt'],
+      resources: ['catalog', 'meta'],
+      catalogs: [
+        {
+          type: 'movie',
+          id: 'top',
+          name: 'Popular',
+          extra: [{ name: 'search' }, { name: 'genre', options: GENRES }, { name: 'skip' }],
+        },
+      ],
+    }
+  : {
+      id: 'org.velocine.test.catalog',
+      version: '1.0.0',
+      name: 'Test Catalog',
+      description: 'Local test catalog for automated checks',
+      types: ['movie', 'series'],
+      idPrefixes: ['tt'],
+      resources: ['catalog', 'meta'],
+      catalogs: [
+        {
+          type: 'movie',
+          id: 'top',
+          name: 'Popular',
+          extra: [{ name: 'search' }, { name: 'genre', options: GENRES }, { name: 'skip' }],
+        },
+        {
+          type: 'series',
+          id: 'top',
+          name: 'Popular',
+          extra: [{ name: 'search' }, { name: 'genre', options: GENRES }, { name: 'skip' }],
+        },
+      ],
+    };
 
-const sourceManifest = {
-  id: 'org.velocine.test.sources',
-  version: '1.0.0',
-  name: 'Test Sources',
-  description: 'Local test stream sources for automated checks',
-  types: ['movie', 'series'],
-  idPrefixes: ['tt'],
-  resources: ['stream', 'subtitles'],
-  catalogs: [],
-};
+const sourceManifest = SHOWCASE_MODE
+  ? {
+      id: 'org.velocine.showcase.sources',
+      version: '1.0.0',
+      name: 'Public Domain',
+      description: 'Direct public domain film streams',
+      types: ['movie'],
+      idPrefixes: ['tt'],
+      resources: ['stream'],
+      catalogs: [],
+    }
+  : {
+      id: 'org.velocine.test.sources',
+      version: '1.0.0',
+      name: 'Test Sources',
+      description: 'Local test stream sources for automated checks',
+      types: ['movie', 'series'],
+      idPrefixes: ['tt'],
+      resources: ['stream', 'subtitles'],
+      catalogs: [],
+    };
 
 const extraManifest = {
   id: 'org.velocine.test.extra',
@@ -441,6 +531,26 @@ function makeSources(videoId) {
   return out;
 }
 
+function makeShowcaseSources(id) {
+  const film = movieById.get(id);
+  const video = showcaseVideo ?? pattern;
+  const mb = Math.max(1, Math.round(video.size / (1024 * 1024)));
+  const sizeLabel = video.size >= 1024 ** 3 ? `${(video.size / 1024 ** 3).toFixed(1)} GB` : `${mb} MB`;
+  const titleText = film ? `${film.name} (${film.releaseInfo})` : id;
+  return [
+    {
+      name: '1080p',
+      title: `${titleText}\n\u{1F4BE} ${sizeLabel}`,
+      url: `${STREAM_BASE}/direct/showcase/${id}.mp4?q=1080p`,
+    },
+    {
+      name: '720p',
+      title: `${titleText}\n\u{1F4BE} ${sizeLabel}`,
+      url: `${STREAM_BASE}/direct/showcase/${id}.mp4?q=720p`,
+    },
+  ];
+}
+
 function escapeXml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -496,6 +606,11 @@ function sendJson(res, status, data) {
 function sendSvg(res, svg) {
   res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Content-Length': Buffer.byteLength(svg) });
   res.end(svg);
+}
+
+function sendImage(res, img) {
+  res.writeHead(200, { 'Content-Type': img.type, 'Content-Length': img.data.length });
+  res.end(img.data);
 }
 
 function notFound(req, res) {
@@ -692,8 +807,15 @@ async function handleHttps(req, res) {
     const id = decode(m[2]);
     if (id !== null) return sendSvg(res, svgImage(m[1], id));
   }
+  if ((m = path.match(/^\/poster\/medium\/([^/]+)\/img$/))) {
+    const id = decode(m[1]);
+    const img = id !== null ? showcasePosters.get(id) : null;
+    if (img) return sendImage(res, img);
+  }
   if ((m = path.match(/^\/background\/medium\/([^/]+)\/img$/))) {
     const id = decode(m[1]);
+    const img = id !== null ? showcasePosters.get(id) : null;
+    if (img) return sendImage(res, img);
     if (id !== null) return sendSvg(res, svgImage('backdrop', id));
   }
   if ((m = path.match(/^\/catalog\/([^/]+)\/([^/]+)(?:\/(.+))?\.json$/))) {
@@ -713,6 +835,9 @@ async function handleHttps(req, res) {
   if ((m = path.match(/^\/sources\/stream\/([^/]+)\/([^/]+)\.json$/))) {
     const type = decode(m[1]);
     const id = decode(m[2]);
+    if (SHOWCASE_MODE && type === 'movie' && id !== null && movieById.has(id)) {
+      return sendJson(res, 200, { streams: makeShowcaseSources(id) });
+    }
     if (type === 'movie' && id === 'tt0013442') return sendJson(res, 200, { streams: makeSources(id) });
     if (type === 'series' && id !== null && episodeIds.has(id)) return sendJson(res, 200, { streams: makeSources(id) });
     if (id !== null && ((type === 'movie' && movieById.has(id)) || (type === 'series' && seriesById.has(id.split(':')[0])))) {
@@ -725,11 +850,36 @@ async function handleHttps(req, res) {
 async function send(stream, res) {
   if (!slow) return stream.pipe(res);
   stream.on('error', () => res.destroy());
+  if (!slowRateBps) {
+    for await (const chunk of stream) {
+      for (let at = 0; at < chunk.length; at += 5000) {
+        if (res.destroyed) return stream.destroy();
+        res.write(chunk.subarray(at, at + 5000));
+        if (slow) await new Promise((ok) => setTimeout(ok, 250));
+      }
+    }
+    res.end();
+    return;
+  }
+  const sliceBytes = Math.max(4096, Math.min(65536, Math.round(slowRateBps / 10)));
+  const started = Date.now();
+  let sent = 0;
   for await (const chunk of stream) {
-    for (let at = 0; at < chunk.length; at += 5000) {
-      if (res.destroyed) return stream.destroy();
-      res.write(chunk.subarray(at, at + 5000));
-      if (slow) await new Promise((ok) => setTimeout(ok, 250));
+    for (let at = 0; at < chunk.length; at += sliceBytes) {
+      if (res.destroyed || res.writableEnded) return stream.destroy();
+      const piece = chunk.subarray(at, at + sliceBytes);
+      if (!res.write(piece)) {
+        await new Promise((ok) => {
+          res.once('drain', ok);
+          res.once('close', ok);
+        });
+      }
+      sent += piece.length;
+      if (slow && slowRateBps) {
+        const expectedMs = (sent / slowRateBps) * 1000;
+        const delayMs = expectedMs - (Date.now() - started);
+        if (delayMs > 5) await new Promise((ok) => setTimeout(ok, Math.min(delayMs, 250)));
+      }
     }
   }
   res.end();
@@ -797,6 +947,12 @@ async function handleHttp(req, res) {
     return sendJson(res, 200, addonCollection);
   }
   if (req.method === 'GET' && (path === '/casting' || path === '/casting/')) {
+    if (SHOWCASE_MODE) {
+      return sendJson(res, 200, [
+        { id: 'living-room-tv', name: 'Living Room TV', type: 'chromecast' },
+        { id: 'vlc', name: 'VLC', type: 'external' },
+      ]);
+    }
     return sendJson(res, 200, [
       { id: 'test-tv', name: 'Test TV', type: 'chromecast' },
       { id: 'vlc', name: 'VLC', type: 'external' },
@@ -831,10 +987,16 @@ async function handleHttp(req, res) {
     });
   }
   if (req.method === 'POST' && path === '/test/slow') {
-    slow = new URL(req.url, 'http://127.0.0.1').searchParams.get('on') === '1';
-    return sendJson(res, 200, { slow });
+    const params = new URL(req.url, 'http://127.0.0.1').searchParams;
+    slow = params.get('on') === '1';
+    const bps = Number(params.get('bps'));
+    slowRateBps = slow && Number.isFinite(bps) && bps > 0 ? bps : 0;
+    return sendJson(res, 200, { slow, bps: slowRateBps });
   }
   if (req.method === 'GET' || req.method === 'HEAD') {
+    if (SHOWCASE_MODE && showcaseVideo && /^\/direct\/showcase\/tt\d+\.mp4$/.test(path)) {
+      return serveVideo(showcaseVideo, req, res);
+    }
     if (path === `/direct/${tracks.name}`) return serveVideo(tracks, req, res);
     if (path === `/direct/${pattern.name}` || /^\/[0-9a-fA-F]+\/\d+$/.test(path)) return serveVideo(pattern, req, res);
   }

@@ -1,17 +1,36 @@
 // Captures full-resolution PNG screenshots, 60 fps MP4 clips with eased pointer motion,
 // and a showcase.json timeline of clicks and panel rectangles for README / product video use.
-// Usage: node scripts/showcase.mjs <app.exe> <clip.mp4> <output folder> [subtitles.srt]
+// Usage: node scripts/showcase.mjs <app.exe> <clip.mp4> <output folder> [subtitles.srt] [--part=all|player|downloads]
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { basename, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 
-const [exe, clipArg, outArg, srtArg] = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+let partArg = process.env.SHOWCASE_PART || 'all';
+const positional = [];
+for (let i = 0; i < rawArgs.length; i++) {
+  const a = rawArgs[i];
+  if (a === '--part' && i + 1 < rawArgs.length) {
+    partArg = rawArgs[++i];
+  } else if (a.startsWith('--part=')) {
+    partArg = a.slice('--part='.length);
+  } else {
+    positional.push(a);
+  }
+}
+const part = partArg.trim().toLowerCase();
+if (!['all', 'player', 'downloads'].includes(part)) {
+  console.error(`Invalid --part value: ${partArg} (expected all, player, or downloads)`);
+  process.exit(2);
+}
+
+const [exe, clipArg, outArg, srtArg] = positional;
 if (!exe || !clipArg || !outArg) {
-  console.error('Usage: node scripts/showcase.mjs <app.exe> <clip.mp4> <output folder> [subtitles.srt]');
+  console.error('Usage: node scripts/showcase.mjs <app.exe> <clip.mp4> <output folder> [subtitles.srt] [--part=all|player|downloads]');
   process.exit(2);
 }
 
@@ -638,6 +657,11 @@ async function open(...args) {
       await send('Input.dispatchKeyEvent', { type: key === ' ' ? 'keyDown' : 'rawKeyDown', ...k });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
     },
+    type: (text) => send('Input.insertText', { text }),
+    async fill(selector, text) {
+      await page.run(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await page.type(text);
+    },
     click: (selector) => page.run(`document.querySelector(${JSON.stringify(selector)}).click()`),
     clickText: (text) => page.run(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(text)}).click()`),
     has: (selector) => page.run(`!!document.querySelector(${JSON.stringify(selector)})`),
@@ -667,6 +691,18 @@ async function open(...args) {
       ]);
       await sleep(1000);
     },
+    async quit() {
+      const ended = once(app, 'exit');
+      page.run(`window.__TAURI_INTERNALS__.invoke('quit_app')`).catch(() => {});
+      await Promise.race([
+        ended,
+        sleep(10_000).then(() => {
+          try { app.kill(); } catch {}
+          throw new Error('The app did not quit');
+        }),
+      ]);
+      await sleep(1000);
+    },
     kill() {
       try { app.kill(); } catch {}
     },
@@ -682,7 +718,8 @@ const clipChapters = (clipProbe.chapters ?? []).map((c) => ({
   end: round3(Number(c.end_time) || 0),
 }));
 
-const manifest = {
+const manifestPath = join(outDir, 'showcase.json');
+const freshManifest = () => ({
   screen: { width: 1920, height: 1080 },
   film: {
     title: basename(clipPath).replace(/\.[^.]+$/, ''),
@@ -693,6 +730,26 @@ const manifest = {
   captureBackend: null,
   screenshots: [],
   recordings: [],
+});
+
+let manifest = freshManifest();
+if (part === 'downloads' && existsSync(manifestPath)) {
+  try {
+    const existing = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (existing && Array.isArray(existing.screenshots) && Array.isArray(existing.recordings)) {
+      manifest = { ...freshManifest(), ...existing };
+    }
+  } catch {}
+}
+
+const recordScreenshot = (entry) => {
+  manifest.screenshots = manifest.screenshots.filter((s) => s.name !== entry.name);
+  manifest.screenshots.push(entry);
+};
+
+const recordClip = (entry) => {
+  manifest.recordings = manifest.recordings.filter((r) => r.name !== entry.name);
+  manifest.recordings.push(entry);
 };
 
 let desktop = null;
@@ -710,10 +767,6 @@ try {
 
   const backend = probeCaptureBackend(screen);
   manifest.captureBackend = backend;
-
-  tvServer = await startFakeTvServer(clipDuration);
-
-  page = await open(clipPath);
 
   // Convert CSS viewport rect into exact physical screen pixels (DPI-safe).
   const rectOf = async (jsExpr) => {
@@ -747,7 +800,7 @@ try {
 
   const takePicture = (name, panel = null) => {
     const file = picture(name);
-    manifest.screenshots.push({ name, file, panel });
+    recordScreenshot({ name, file, panel });
   };
 
   const smoothClick = async (rec, label, jsExpr, moveMs = 750) => {
@@ -765,6 +818,11 @@ try {
     await desktop.moveTo(Math.round(screen.width * 0.5) + 14, Math.round(screen.height * 0.5) + 6, 120);
     await until('player controls visible', async () => !(await page.has('.player.resting')), 5);
   };
+
+  if (part === 'all' || part === 'player') {
+  tvServer = await startFakeTvServer(clipDuration);
+
+  page = await open(clipPath);
 
   // Wait for video playback and chapters to load.
   await until('the clip to play', async () => (await page.seconds()) >= 2, 60);
@@ -1106,23 +1164,248 @@ try {
   }
   await page.run(`[...document.querySelectorAll('.settings .swatches button')].find((b) => b.innerText.trim() === 'Stremio')?.click()`);
 
-  writeFileSync(join(outDir, 'showcase.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  console.log(`wrote: ${join(outDir, 'showcase.json')}`);
-
   await page.close();
   page = null;
+  await tvServer.close();
+  tvServer = null;
+  }
+
+  if (part === 'all' || part === 'downloads') {
+    const serverCheck = await fetch(`http://127.0.0.1:${TV_PORT}/settings`).catch(() => null);
+    if (!serverCheck || serverCheck.status !== 200) {
+      throw new Error(`Local test server is not reachable on http://127.0.0.1:${TV_PORT}/settings`);
+    }
+
+    const setSlow = async (on, bps = 0) => {
+      const qs = on && bps > 0 ? `on=1&bps=${Math.round(bps)}` : `on=${on ? 1 : 0}`;
+      const res = await fetch(`http://127.0.0.1:${TV_PORT}/test/slow?${qs}`, { method: 'POST' });
+      if (res.status !== 200) throw new Error(`Failed to set test server slow mode (${res.status})`);
+    };
+
+    const clipSize = statSync(clipPath).size;
+    // ~2% per second (50 s total) so progress visibly advances during the 6-9 s clip without finishing early.
+    const slowBps = Math.max(32_768, Math.round(clipSize / 50));
+    await setSlow(false);
+
+    page = await open();
+
+    // Sign in to the local test server's made-up account.
+    await until('sign in page', () => page.run(`document.body.innerText.includes('Sign in to Stremio')`), 30);
+    await page.fill('input[type=email]', 'test@example.com');
+    await page.fill('input[type=password]', 'velocine-test');
+    await page.run(`document.querySelector('form').requestSubmit()`);
+    await until('signed in home page', () => page.run(`!!document.querySelector('.home-page') && !document.querySelector('.signin')`), 30);
+    await until('streaming server online', () => page.run(`document.querySelector('.status')?.innerText.includes('Server online')`), 15);
+    console.log('ok: signed in to local test server');
+
+    // Full screen at 1920x1080 so no desktop, terminal, or taskbar is visible.
+    await page.run(`window.__TAURI_INTERNALS__.invoke('plugin:window|set_fullscreen', { label: 'main', value: true })`);
+    await until('downloads part full screen', async () => {
+      const win = await desktop.windowRect();
+      return win.width >= screen.width - 2 && win.height >= screen.height - 2;
+    }, 15);
+    await desktop.focusWindow();
+    await sleep(500);
+
+    const getDownloads = () => page.run(`window.__TAURI_INTERNALS__.invoke('downloads').then((d) => d.items)`);
+
+    const openMovieBySearch = async (query, expectedName) => {
+      await page.key('k', 75, CTRL);
+      await until('command palette', () => page.has('.palette input'), 10);
+      await page.type(query);
+      await until(
+        `search result ${expectedName}`,
+        () => page.run(`[...document.querySelectorAll('[role="option"]')].some((o) => o.innerText.includes(${JSON.stringify(expectedName)}))`),
+        15,
+      );
+      await page.run(`[...document.querySelectorAll('[role="option"]')].find((o) => o.innerText.includes(${JSON.stringify(expectedName)})).click()`);
+      await until(
+        `title page ${expectedName}`,
+        () => page.run(`document.querySelector('.title-page-v2 .title-heading')?.innerText.trim() === ${JSON.stringify(expectedName)}`),
+        15,
+      );
+      await until(`sources for ${expectedName}`, () => page.run(`document.querySelectorAll('.sources-panel .dl-source-btn').length >= 1`), 15);
+    };
+
+    const TORRENT_WORD_RE = /\b(torrent|seeders?|leechers?|peers?|magnet|infohash|debrid)\b/i;
+    const FORBIDDEN_TEXT_RE = /\btest\b|TestDirect|TestPeer|@|\.(mkv|mp4|avi|webm)\b/i;
+
+    // 1. Open Night of the Living Dead title page: optionally capture 17-title-download (if no torrent words), then download to completion.
+    await openMovieBySearch('Night of the Living Dead', 'Night of the Living Dead');
+    await until(
+      'Night of the Living Dead posters loaded',
+      () => page.run(`!document.querySelector('.similar-section .skeleton') && document.querySelectorAll('.similar-section .poster-card img').length >= 1 && [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0)`),
+      20,
+    );
+    // Switch sort control away from "Seeders" so no torrent word appears in the sources panel.
+    await page.click('[aria-label^="Sort sources:"]');
+    await until('sort menu open', () => page.has('.menu-popover .menu-item'), 5);
+    await page.run(`[...document.querySelectorAll('.menu-popover .menu-item')].find((b) => b.innerText.includes('Best quality')).click()`);
+    await until('sort set to Quality', () => page.has('[aria-label="Sort sources: Quality"]'), 5);
+    await page.run(`document.activeElement?.blur?.()`);
+    await desktop.moveTo(screen.width - 80, 120, 150);
+    await sleep(400);
+
+    const titlePageText = await page.run(`document.body.innerText`);
+    const sourcesPanelText = await page.run(`document.querySelector('.sources-panel')?.innerText ?? ''`);
+    expect('Night of the Living Dead title page has no forbidden text', !FORBIDDEN_TEXT_RE.test(titlePageText));
+
+    let titleDownloadShot = null;
+    if (!TORRENT_WORD_RE.test(sourcesPanelText) && !TORRENT_WORD_RE.test(titlePageText)) {
+      const dlBtnRect = await requireRect('Night of the Living Dead download button', `document.querySelector('.sources-panel .dl-source-btn')`);
+      const file = picture('17-title-download');
+      titleDownloadShot = { name: '17-title-download', file, panel: { name: 'title-download', rect: dlBtnRect } };
+    } else {
+      console.log('note: skipping 17-title-download because source list contains torrent words');
+    }
+
+    // Download Night of the Living Dead at full local speed so it finishes cleanly.
+    await page.click('.sources-panel .dl-source-btn');
+    await until(
+      'Night of the Living Dead finished downloading',
+      async () => (await getDownloads()).some((i) => i.title.id === 'tt0063350' && i.state === 'done'),
+      30,
+    );
+    console.log('ok: Night of the Living Dead download finished');
+
+    // 2. Enable slow mode and start The General (tt0017925) and Nosferatu (tt0013442) so both are visibly in progress.
+    await setSlow(true, slowBps);
+    await openMovieBySearch('The General', 'The General');
+    await page.click('.sources-panel .dl-source-btn');
+    await until(
+      'The General download reached ~20%',
+      async () => {
+        const item = (await getDownloads()).find((i) => i.title.id === 'tt0017925');
+        return !!item && item.state === 'running' && item.size > 0 && item.done / item.size >= 0.2;
+      },
+      35,
+    );
+    console.log('ok: The General in progress');
+
+    await openMovieBySearch('Nosferatu', 'Nosferatu');
+    await page.click('.sources-panel .dl-source-btn');
+    await page.key('4', 52, CTRL);
+    await until(
+      'Downloads page with 1 done and 2 running with real posters',
+      async () => {
+        const uiReady = await page.run(`(() => {
+          const rows = [...document.querySelectorAll('.dl-row')];
+          if (rows.length !== 3) return false;
+          const doneCount = rows.filter((r) => r.classList.contains('dl-state-done')).length;
+          const runningCount = rows.filter((r) => r.classList.contains('dl-state-running')).length;
+          if (doneCount !== 1 || runningCount !== 2) return false;
+          if (document.querySelector('.dl-poster-missing')) return false;
+          const imgs = [...document.querySelectorAll('.dl-row img.dl-poster')];
+          if (imgs.length !== 3 || !imgs.every((i) => i.complete && i.naturalWidth > 0)) return false;
+          if (document.querySelector('.toast')) return false;
+          return true;
+        })()`);
+        if (!uiReady) return false;
+        const items = await getDownloads();
+        const gen = items.find((i) => i.title.id === 'tt0017925');
+        const nos = items.find((i) => i.title.id === 'tt0013442');
+        return (
+          !!gen && !!nos &&
+          gen.state === 'running' && nos.state === 'running' &&
+          gen.size > 0 && nos.size > 0 &&
+          gen.speed > 0 && nos.speed > 0 &&
+          nos.done / nos.size >= 0.06 &&
+          gen.done / gen.size < 0.75
+        );
+      },
+      30,
+    );
+
+    const downloadsPageText = await page.run(`document.body.innerText`);
+    expect(
+      'Downloads page shows only the three public-domain films with no forbidden text',
+      downloadsPageText.includes('Night of the Living Dead') &&
+        downloadsPageText.includes('The General') &&
+        downloadsPageText.includes('Nosferatu') &&
+        !TORRENT_WORD_RE.test(downloadsPageText) &&
+        !FORBIDDEN_TEXT_RE.test(downloadsPageText),
+    );
+
+    // Park focus and cursor cleanly, then capture 15-downloads.
+    const restPt = { x: Math.round(screen.width * 0.36), y: Math.round(screen.height * 0.62) };
+    await page.run(`document.activeElement?.blur?.()`);
+    await desktop.moveTo(restPt.x, restPt.y, 180);
+    await sleep(300);
+    const dlListRect = await requireRect('downloads list', `document.querySelector('.dl-list')`);
+    takePicture('15-downloads', { name: 'downloads-list', rect: dlListRect });
+
+    // 3. Record 60 fps MP4 clip "downloads" (6-9 s): 1 done + 2 running -> Pause -> stays paused -> Resume from same %.
+    const generalRowExpr = `[...document.querySelectorAll('.dl-row')].find((r) => r.querySelector('.dl-title')?.innerText.trim() === 'The General')`;
+    const generalBtnExpr = (label) => `[...(${generalRowExpr})?.querySelectorAll('.dl-actions button') ?? []].find((b) => b.innerText.trim() === ${JSON.stringify(label)})`;
+    const generalRowRect = await requireRect('The General row', generalRowExpr);
+
+    activeRecorder = await startRecording('downloads', backend, screen);
+    activeRecorder.addPanel('downloads-list', dlListRect);
+    activeRecorder.addPanel('target-download-row', generalRowRect);
+
+    await sleep(1250);
+    const pauseHit = await smoothClick(activeRecorder, 'Pause The General', generalBtnExpr('Pause'), 800);
+    await until('The General paused', () => page.run(`(${generalRowExpr})?.classList.contains('dl-state-paused')`), 5);
+    const pausedItem = (await getDownloads()).find((i) => i.title.id === 'tt0017925');
+    const pausedDone = pausedItem?.done ?? 0;
+    const pausedPct = pausedItem?.size ? Math.round((pausedItem.done / pausedItem.size) * 100) : 0;
+    expect(`The General paused at ${pausedPct}% (${pausedDone} bytes)`, pausedDone > 0 && pausedItem?.state === 'paused');
+
+    // Move cursor slightly off the button during the pause hold so Resume is clearly visible, then move back to Resume.
+    await desktop.moveTo(pauseHit.pt.x - 140, pauseHit.pt.y + 18, 350);
+    await sleep(1550);
+    await smoothClick(activeRecorder, 'Resume The General', generalBtnExpr('Resume'), 550);
+    await until('The General resumed', () => page.run(`(${generalRowExpr})?.classList.contains('dl-state-running')`), 5);
+    const resumedNow = (await getDownloads()).find((i) => i.title.id === 'tt0017925');
+    expect('The General resumed from the same percentage without resetting', (resumedNow?.done ?? 0) >= pausedDone);
+
+    await sleep(2400);
+    const resumedAfter = (await getDownloads()).find((i) => i.title.id === 'tt0017925');
+    expect('The General carried on downloading after Resume', (resumedAfter?.done ?? 0) > pausedDone);
+
+    const dlClip = await activeRecorder.stop();
+    recordClip(dlClip);
+    activeRecorder = null;
+
+    // 4. Pause The General cleanly for the 16-download-paused PNG.
+    await page.run(`${generalBtnExpr('Pause')}?.click()`);
+    await until('The General paused for screenshot', () => page.run(`(${generalRowExpr})?.classList.contains('dl-state-paused')`), 5);
+    await page.run(`document.activeElement?.blur?.()`);
+    await desktop.moveTo(restPt.x, restPt.y, 180);
+    await sleep(300);
+    const pausedRowRect = await requireRect('The General paused row', generalRowExpr);
+    takePicture('16-download-paused', { name: 'download-paused', rect: pausedRowRect });
+
+    if (titleDownloadShot) {
+      recordScreenshot(titleDownloadShot);
+    }
+
+    // Stop transfers cleanly before quitting so the close-while-downloading prompt does not appear.
+    await setSlow(false);
+    const activeIds = (await getDownloads())
+      .filter((i) => i.state === 'running' || i.state === 'queued')
+      .map((i) => i.id);
+    if (activeIds.length > 0) {
+      await page.run(`window.__TAURI_INTERNALS__.invoke('download_pause', { ids: ${JSON.stringify(activeIds)} })`);
+    }
+    await page.quit();
+    page = null;
+  }
+
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  console.log(`wrote: ${manifestPath}`);
 } catch (err) {
   console.error(err);
   if (activeRecorder) activeRecorder.abort();
   try { picture('failure'); } catch {}
   try {
-    writeFileSync(join(outDir, 'showcase.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   } catch {}
   process.exitCode = 1;
 } finally {
   if (activeRecorder) activeRecorder.abort();
   if (page) {
-    try { await page.close(); } catch { page.kill(); }
+    try { await page.quit(); } catch { page.kill(); }
   }
   if (tvServer) await tvServer.close();
   if (desktop) await desktop.close();
