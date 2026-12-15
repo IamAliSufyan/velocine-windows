@@ -1,0 +1,224 @@
+name: Showcase capture
+
+on:
+  workflow_dispatch:
+    inputs:
+      film_url:
+        description: Public-domain film URL (direct video or archive.org/details/<id>, at least 720p)
+        required: false
+        type: string
+        default: https://commons.wikimedia.org/wiki/Special:FilePath/Night_of_the_Living_Dead_(1968).webm
+      film_title:
+        description: Clip file name without extension
+        required: false
+        type: string
+        default: Night of the Living Dead (1968)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: showcase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Same job id and cache settings as windows-build.yml so npm and Rust caches are shared.
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure ffmpeg is installed
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+            $env:Path = "$machinePath;$userPath"
+            "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          ffmpeg -version | Select-Object -First 1
+          ffprobe -version | Select-Object -First 1
+
+      - name: Download public-domain film and build 1080p clip with chapters
+        env:
+          FILM_URL: ${{ inputs.film_url }}
+          FILM_TITLE: ${{ inputs.film_title }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "$env:FILM_URL".Trim()
+          if (-not ($url -match '^https?://')) {
+            throw "film_url must start with http:// or https:// (got '$url')."
+          }
+
+          $rawTitle = if ($env:FILM_TITLE) { "$env:FILM_TITLE".Trim() } else { 'Night of the Living Dead (1968)' }
+          $safeTitle = ($rawTitle -replace '[<>:"/\\|?*]', '').Trim()
+          if (-not $safeTitle) { $safeTitle = 'Night of the Living Dead (1968)' }
+
+          $workDir = Join-Path $env:RUNNER_TEMP 'velocine-showcase'
+          New-Item -ItemType Directory -Force $workDir | Out-Null
+          $sourceFile = Join-Path $workDir 'source.video'
+          $chaptersFile = Join-Path $workDir 'chapters.txt'
+          $clipFile = Join-Path $workDir "$safeTitle.mp4"
+          $srtFile = Join-Path $workDir "$safeTitle.en.srt"
+
+          $ua = 'showcase-capture/1.0'
+          $downloadUrl = $url
+
+          # Support archive.org/details/<id> pages by resolving the highest-resolution >=720p video file.
+          if ($url -match '^https?://(?:www\.)?archive\.org/details/([^/?#]+)') {
+            $itemId = $Matches[1]
+            $meta = Invoke-RestMethod -Uri "https://archive.org/metadata/$itemId" -Headers @{ 'User-Agent' = $ua } -TimeoutSec 30
+            $candidates = @($meta.files | Where-Object {
+              $_.name -match '\.(mp4|mkv|webm|mov|m4v)$' -and (($_.height -as [int]) -ge 720 -or ($_.width -as [int]) -ge 1280)
+            } | Sort-Object { [int]($_.height -as [int]) } -Descending)
+            if ($candidates.Count -eq 0) {
+              throw "No >=720p video file found in archive.org item '$itemId'. Pass a direct >=720p video URL via film_url."
+            }
+            $picked = $candidates[0]
+            $encodedName = ($picked.name -split '/' | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/'
+            $downloadUrl = "https://archive.org/download/$itemId/$encodedName"
+            Write-Host "Resolved archive.org file: $($picked.name) ($($picked.width)x$($picked.height))"
+          }
+
+          Write-Host "Downloading film from $downloadUrl"
+          & curl.exe -fsSL --retry 3 --retry-delay 3 -A $ua -o $sourceFile -- $downloadUrl
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $sourceFile) -or (Get-Item $sourceFile).Length -eq 0) {
+            throw "Failed to download video from '$downloadUrl'."
+          }
+
+          $probeRaw = & ffprobe -v error -show_streams -show_format -of json $sourceFile 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw "Downloaded file from '$downloadUrl' is not a readable video file: $probeRaw"
+          }
+          $probe = $probeRaw | ConvertFrom-Json
+          $video = @($probe.streams | Where-Object { $_.codec_type -eq 'video' }) | Select-Object -First 1
+          if (-not $video) {
+            throw "Downloaded file from '$downloadUrl' contains no video stream."
+          }
+
+          $w = [int]($video.width -as [int])
+          $h = [int]($video.height -as [int])
+          $dur = ($probe.format.duration -as [double])
+          if (-not $dur) { $dur = ($video.duration -as [double]) }
+          Write-Host "Probed source: $($video.codec_name) ${w}x${h}, duration=$([math]::Round([double]$dur, 1))s"
+          if ($w -le 0 -or $h -le 0 -or ($h -lt 720 -and $w -lt 1280)) {
+            throw "Downloaded video from '$downloadUrl' is ${w}x${h}, which is below the 720p minimum. Re-run with a >=720p video URL in film_url."
+          }
+          if (-not $dur -or $dur -lt 360) {
+            throw "Downloaded video is only $([math]::Round([double]$dur, 1))s long; need at least 360s (6 minutes) for the showcase clip."
+          }
+
+          # 8-minute clip (within 6-10 minutes) with chapters where "Intro" triggers Velocine's Skip intro button.
+          $clipSecs = [int][math]::Min(480, [math]::Floor($dur))
+          @(
+            ';FFMETADATA1'
+            '[CHAPTER]'
+            'TIMEBASE=1/1'
+            'START=0'
+            'END=30'
+            'title=Opening scene'
+            '[CHAPTER]'
+            'TIMEBASE=1/1'
+            'START=30'
+            'END=95'
+            'title=Intro'
+            '[CHAPTER]'
+            'TIMEBASE=1/1'
+            'START=95'
+            'END=290'
+            'title=The house'
+            '[CHAPTER]'
+            'TIMEBASE=1/1'
+            'START=290'
+            "END=$clipSecs"
+            'title=After dark'
+          ) -join "`n" | Set-Content -Path $chaptersFile -Encoding ascii
+
+          $hasAudio = (@($probe.streams | Where-Object { $_.codec_type -eq 'audio' }).Count -gt 0)
+          $scaleFilter = "scale='if(gt(a,16/9),1920,-2)':'if(gt(a,16/9),-2,1080)':flags=lanczos,setsar=1"
+          if ($hasAudio) {
+            & ffmpeg -y -loglevel error -ss 0 -t $clipSecs -i $sourceFile -i $chaptersFile `
+              -map 0:v:0 -map 0:a:0 -map_chapters 1 `
+              -vf $scaleFilter -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p `
+              -c:a aac -b:a 192k -ac 2 -metadata:s:a:0 language=eng -metadata:s:a:0 title=English `
+              -movflags +faststart $clipFile
+          } else {
+            & ffmpeg -y -loglevel error -ss 0 -t $clipSecs -i $sourceFile `
+              -f lavfi -t $clipSecs -i anullsrc=channel_layout=stereo:sample_rate=48000 `
+              -i $chaptersFile `
+              -map 0:v:0 -map 1:a:0 -map_chapters 2 `
+              -vf $scaleFilter -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p `
+              -c:a aac -b:a 192k -ac 2 -metadata:s:a:0 language=eng -metadata:s:a:0 title=English `
+              -shortest -movflags +faststart $clipFile
+          }
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $clipFile)) {
+            throw 'ffmpeg failed to build the 1080p showcase clip.'
+          }
+
+          Copy-Item -Path 'scripts/showcase.srt' -Destination $srtFile -Force
+          Remove-Item -Path $sourceFile -Force -ErrorAction SilentlyContinue
+
+          "CLIP_PATH=$clipFile" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "SRT_PATH=$srtFile" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Prepared clip: $clipFile ($([math]::Round((Get-Item $clipFile).Length / 1MB, 1)) MB)"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+
+      - name: Get libmpv
+        run: ./scripts/get-mpv.ps1
+
+      - run: npm ci
+
+      - name: Build the app and its installer
+        run: npx tauri build --bundles nsis
+
+      - name: Install Velocine and capture showcase
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-Item 'src-tauri/target/release/bundle/nsis/*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'NSIS installer not found.' }
+          Start-Process $setup.FullName '/S' -Wait
+
+          $exe = "$env:LOCALAPPDATA/Velocine/velocine-windows.exe"
+          if (-not (Test-Path $exe)) { throw 'The installer did not put the app where it belongs.' }
+
+          # Start completely clean and signed out with zero account data.
+          $appData = Join-Path $env:LOCALAPPDATA 'io.github.iamalisufyan.velocine.windows'
+          if (Test-Path $appData) { Remove-Item $appData -Recurse -Force }
+
+          New-Item -ItemType Directory -Force 'showcase' | Out-Null
+
+          # WebView2 ignores its environment variable under admin on GitHub runners, so set the policy like prove.ps1.
+          $policy = 'HKLM:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+          $exitCode = 1
+          try {
+            New-Item $policy -Force | Out-Null
+            Set-ItemProperty $policy 'velocine-windows.exe' '--remote-debugging-port=9222'
+            node scripts/showcase.mjs $exe $env:CLIP_PATH showcase $env:SRT_PATH
+            $exitCode = $LASTEXITCODE
+          } finally {
+            Remove-Item $policy -ErrorAction SilentlyContinue
+            Get-Process velocine-windows -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          if ($exitCode -ne 0) {
+            throw "showcase.mjs failed with exit code $exitCode."
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: showcase
+          path: showcase/
+          if-no-files-found: ignore
