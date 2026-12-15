@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: showcase-${{ github.ref }}
+  group: showcase-${{ github.ref }}-${{ inputs.part }}
   cancel-in-progress: true
 
 jobs:
