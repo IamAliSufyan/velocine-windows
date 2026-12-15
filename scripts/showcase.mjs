@@ -1215,10 +1215,10 @@ try {
       await page.type(query);
       await until(
         `search result ${expectedName}`,
-        () => page.run(`[...document.querySelectorAll('[role="option"]')].some((o) => o.innerText.includes(${JSON.stringify(expectedName)}))`),
+        () => page.run(`[...document.querySelectorAll('[role="option"]')].some((o) => !o.innerText.includes('See all results') && o.innerText.includes(${JSON.stringify(expectedName)}))`),
         15,
       );
-      await page.run(`[...document.querySelectorAll('[role="option"]')].find((o) => o.innerText.includes(${JSON.stringify(expectedName)})).click()`);
+      await page.run(`[...document.querySelectorAll('[role="option"]')].find((o) => !o.innerText.includes('See all results') && o.innerText.includes(${JSON.stringify(expectedName)})).click()`);
       await until(
         `title page ${expectedName}`,
         () => page.run(`document.querySelector('.title-page-v2 .title-heading')?.innerText.trim() === ${JSON.stringify(expectedName)}`),
