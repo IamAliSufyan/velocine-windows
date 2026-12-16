@@ -478,6 +478,7 @@ const press = async (scope, text, seconds) => {
   await page.run(`${button(scope, text)}.click()`);
 };
 const openSeries = async () => {
+  await sleep(300); // no one presses a key in the same instant the player closes
   await page.key('k', 75, CTRL);
   await page.type('test series 1');
   await until('the series in the search', () => page.run(`document.querySelector('[role="option"][aria-selected="true"]')?.innerText.includes('Test Series 1')`));
