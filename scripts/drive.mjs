@@ -313,7 +313,7 @@ await step('pause info', async () => {
   await page.key(' ', 32);
   await until('the title while paused', () => page.run(`!!document.querySelector('.pause-info.shown')?.innerText.includes('S1 E8')`));
   await sleep(500);
-  picture('20a-paused', '-Video');
+  picture('20a-paused'); // the shade dims the colours that -Video looks for
   await page.key(' ', 32);
   await until('the title to go', async () => !(await has('.pause-info.shown')));
   expect('a pause shows what is playing', true);
