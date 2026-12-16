@@ -579,8 +579,8 @@ await step('downloaded file from everywhere', async () => {
   await until('the end of the intro', async () => (await page.seconds()) >= 10, 5);
   expect('Enter skips an intro that is known online', true);
   await page.key('e', 69);
-  await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row').length >= 2`));
-  await page.run(`document.querySelectorAll('.drawer-ep-row')[1].click()`);
+  await until('the episode list', () => page.run(`document.querySelectorAll('.drawer-ep-row:not(.skeleton)').length >= 2`));
+  await page.run(`document.querySelectorAll('.drawer-ep-row:not(.skeleton)')[1].click()`);
   await playing('E2');
   expect('the episode list plays the file', !(await streams()));
   // Dropping a file takes the same way as opening it from Explorer.
