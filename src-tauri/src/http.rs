@@ -6,6 +6,8 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const MAX_BODY_BYTES: u64 = 32 * 1024 * 1024;
+// Node servers, like Stremio's, close an idle connection after 5 seconds. A request sent at that moment fails.
+const MAX_IDLE_AGE: Duration = Duration::from_secs(3);
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 // Long enough for a slow torrent, short enough that a pause doesn't wait long.
@@ -23,7 +25,10 @@ fn agent() -> &'static Agent {
             .provider(TlsProvider::NativeTls)
             .root_certs(RootCerts::PlatformVerifier)
             .build();
-        let config = Agent::config_builder().tls_config(tls).build();
+        let config = Agent::config_builder()
+            .tls_config(tls)
+            .max_idle_age(MAX_IDLE_AGE)
+            .build();
         Agent::new_with_config(config)
     })
 }
@@ -195,5 +200,27 @@ mod tests {
         assert_eq!(resp.status().as_u16(), 200);
         let encodings = server.join().expect("server");
         assert_eq!(encodings, vec!["identity"]);
+    }
+
+    #[test]
+    fn leaves_an_idle_connection_before_the_server_closes_it() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            // Answers one request on each connection and keeps it open.
+            let mut open = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("accept");
+                let _ = stream.read(&mut [0; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+                open.push(stream);
+            }
+        });
+        assert!(get_json(&url, Duration::from_secs(2)).is_ok());
+        std::thread::sleep(Duration::from_millis(3500));
+        assert!(get_json(&url, Duration::from_secs(2)).is_ok());
     }
 }
