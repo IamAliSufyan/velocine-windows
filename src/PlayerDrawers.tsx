@@ -375,19 +375,13 @@ export function EpisodesDrawer(props: {
     [detail, playingVideoId],
   );
 
-  const [season, setSeason] = useState<number>(() => playingVideo?.season ?? seasons[0] ?? 1);
+  const [chosenSeason, setSeason] = useState<number | null>(null);
+  // Worked out while drawing, so the episodes of another season never show first.
+  const season = chosenSeason ?? playingVideo?.season ?? seasons[0] ?? 1;
   const [lookingId, setLookingId] = useState<string | null>(null);
-  const seasonInitialized = useRef(false);
   const scrolledRef = useRef(false);
   const playingRowRef = useRef<HTMLButtonElement>(null);
   const lookupSeqRef = useRef(0);
-
-  useEffect(() => {
-    if (!detail || seasonInitialized.current) return;
-    seasonInitialized.current = true;
-    const target = playingVideo?.season ?? seasons[0];
-    if (target !== undefined) setSeason(target);
-  }, [detail, playingVideo, seasons]);
 
   const episodes = useMemo(
     () => (detail ? episodesInSeason(detail.videos, season) : []),
