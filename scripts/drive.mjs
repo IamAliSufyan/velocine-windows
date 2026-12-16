@@ -302,13 +302,22 @@ async function step(name, run) {
 const has = (selector) => page.run(`!!document.querySelector(${JSON.stringify(selector)})`);
 const active = (text) => page.run(`[...document.querySelectorAll('.player-panel [aria-pressed="true"]')].some((b) => b.innerText.includes(${JSON.stringify(text)}))`);
 const choose = (text) => page.run(`[...document.querySelectorAll('.player-panel button')].find((b) => b.innerText.includes(${JSON.stringify(text)})).click()`);
-const playing = (text, seconds = 40) => until(text, () => page.run(`document.querySelector('.player .name')?.innerText.includes(${JSON.stringify(text)}) && document.querySelector('.player time')?.innerText.endsWith('5:30')`), seconds);
+const playing = (text, seconds = 40) => until(text, () => page.run(`document.querySelector('.player .name')?.innerText.includes(${JSON.stringify(text)}) && Math.round(document.querySelector('.player .seek-input')?.max) === 330`), seconds);
 await until('the episodes', () => page.run(`document.querySelectorAll('.episode-hit').length >= 8`));
 await page.run(`document.querySelectorAll('.episode-hit')[7].click()`);
 await sleep(2000);
 await page.run(`document.querySelector('.source-card:not(.skeleton)').click()`);
 await playing('E8');
 const streams = () => page.run(`window.__TAURI_INTERNALS__.invoke('player_stats').then((s) => !!s?.torrent)`);
+await step('pause info', async () => {
+  await page.key(' ', 32);
+  await until('the title while paused', () => page.run(`!!document.querySelector('.pause-info.shown')?.innerText.includes('S1 E8')`));
+  await sleep(500);
+  picture('20a-paused', '-Video');
+  await page.key(' ', 32);
+  await until('the title to go', async () => !(await has('.pause-info.shown')));
+  expect('a pause shows what is playing', true);
+});
 await step('subtitles', async () => {
   await page.key('c', 67);
   await until('the subtitles of the addon', () => page.run(`!!document.querySelector('.player-panel .sub-group')`));

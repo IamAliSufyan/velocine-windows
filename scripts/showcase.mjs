@@ -874,11 +874,6 @@ try {
   takePicture('more-menu');
   await page.key(...ESC);
   await until('More menu closed', async () => !(await page.has('.player-more-menu')));
-  await page.key(' ', 32);
-  await until('paused player info', () => page.has('.pause-info.shown'));
-  takePicture('paused-info');
-  await page.key(' ', 32);
-  await sleep(250);
 
   // 2. Speed panel (moving 1x to 1.5x): 60 fps MP4 + PNG
   await page.seekTo(14);
