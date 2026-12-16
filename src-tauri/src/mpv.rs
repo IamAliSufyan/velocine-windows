@@ -178,6 +178,8 @@ pub enum PlayerSetting {
     SubtitleSize(f64),
     SubtitlePosition(f64),
     SubtitleBox(bool),
+    /// Share of the window's width kept free on the right, for a panel beside the video.
+    SideRoom(f64),
     Speed(f64),
     Fit(FitMode),
     NightMode(bool),
@@ -723,6 +725,18 @@ pub fn setting_commands(setting: &PlayerSetting, filters: &mut AudioFilters) -> 
             let val = (pos.clamp(0.0, 100.0).round() as u32).to_string();
             Ok(vec![cmd(&["set", "sub-pos", &val])])
         }
+        PlayerSetting::SideRoom(share) => {
+            if !share.is_finite() {
+                return Err("Invalid side room.".into());
+            }
+            let share = share.clamp(0.0, 0.6);
+            // Without this, subtitles stay centred on the whole window instead of the video.
+            let use_margins = if share > 0.0 { "no" } else { "yes" };
+            Ok(vec![
+                cmd(&["set", "video-margin-ratio-right", &format_decimal(share, 4)]),
+                cmd(&["set", "sub-use-margins", use_margins]),
+            ])
+        }
         PlayerSetting::SubtitleBox(on) => {
             let style = if *on { "background-box" } else { "outline-and-shadow" };
             Ok(vec![cmd(&["set", "sub-border-style", style])])
@@ -1191,6 +1205,15 @@ mod tests {
             setting_commands(&PlayerSetting::SubtitlePosition(140.0), &mut af).unwrap(),
             vec![vec!["set", "sub-pos", "100"]]
         );
+        assert_eq!(
+            setting_commands(&PlayerSetting::SideRoom(0.25), &mut af).unwrap(),
+            vec![vec!["set", "video-margin-ratio-right", "0.25"], vec!["set", "sub-use-margins", "no"]]
+        );
+        assert_eq!(
+            setting_commands(&PlayerSetting::SideRoom(0.0), &mut af).unwrap(),
+            vec![vec!["set", "video-margin-ratio-right", "0"], vec!["set", "sub-use-margins", "yes"]]
+        );
+        assert!(setting_commands(&PlayerSetting::SideRoom(f64::NAN), &mut af).is_err());
         assert_eq!(
             setting_commands(&PlayerSetting::SubtitleBox(true), &mut af).unwrap(),
             vec![vec!["set", "sub-border-style", "background-box"]]

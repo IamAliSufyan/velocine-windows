@@ -24,10 +24,12 @@ import {
   hoverBucket,
   isSameSource,
   isTextInput,
+  languageChoices,
   languageName,
   languagesFromSource,
   matchEpisodeSource,
   normalizeSkipStep,
+  playerEpisodeSubtitle,
   previousAction,
   qualityPrefFromSource,
   shouldAutoAdvance,
@@ -457,5 +459,123 @@ describe('subtitlePositionForControls', () => {
 
   it('uses measured fullscreen geometry', () => {
     expect(subtitlePositionForControls(100, true, 980, 1080)).toBeCloseTo(90.74);
+  });
+});
+
+describe('languageChoices', () => {
+  it('returns nothing when there is only one possible choice', () => {
+    const audio = [makeTrack({ id: 1, kind: 'audio', lang: 'en', selected: true })];
+    expect(languageChoices(audio, [], null)).toEqual([]);
+    expect(languageChoices([], [], null)).toEqual([]);
+  });
+
+  it('builds two choices for one audio track with subtitles', () => {
+    const audio = [makeTrack({ id: 1, kind: 'audio', lang: 'eng', selected: true })];
+    const subs = [makeTrack({ id: 10, kind: 'sub', lang: 'en' })];
+    expect(languageChoices(audio, subs, null)).toEqual([
+      { key: '1:off', label: 'English', audioId: 1, subId: null },
+      { key: '1:10', label: 'English + subtitles', audioId: 1, subId: 10 },
+    ]);
+  });
+
+  it('builds two choices for two audio languages with no subtitles', () => {
+    const audio = [
+      makeTrack({ id: 1, kind: 'audio', lang: 'en', selected: true }),
+      makeTrack({ id: 2, kind: 'audio', lang: 'de' }),
+    ];
+    expect(languageChoices(audio, [], null)).toEqual([
+      { key: '1:off', label: 'English', audioId: 1, subId: null },
+      { key: '2:off', label: 'German', audioId: 2, subId: null },
+    ]);
+  });
+
+  it('names an other-language subtitle and respects selected and remembered subtitles', () => {
+    const audio = [makeTrack({ id: 1, kind: 'audio', lang: 'en', selected: true })];
+    const subs = [
+      makeTrack({ id: 10, kind: 'sub', lang: 'ur' }),
+      makeTrack({ id: 11, kind: 'sub', lang: 'en' }),
+    ];
+    // Picks same-language subtitle by default when none is selected or remembered.
+    expect(languageChoices(audio, subs, null)[1]).toEqual({
+      key: '1:11',
+      label: 'English + subtitles',
+      audioId: 1,
+      subId: 11,
+    });
+    // Remembered subtitle wins over same-language default.
+    expect(languageChoices(audio, subs, 10)[1]).toEqual({
+      key: '1:10',
+      label: 'English + Urdu subtitles',
+      audioId: 1,
+      subId: 10,
+    });
+    // Selected subtitle wins over remembered.
+    const selectedUrdu = [
+      makeTrack({ id: 10, kind: 'sub', lang: 'ur', selected: true }),
+      makeTrack({ id: 11, kind: 'sub', lang: 'en' }),
+    ];
+    expect(languageChoices(audio, selectedUrdu, 11)[1]).toEqual({
+      key: '1:10',
+      label: 'English + Urdu subtitles',
+      audioId: 1,
+      subId: 10,
+    });
+    // Falls back to the first subtitle when none matches the audio language.
+    expect(languageChoices(audio, [makeTrack({ id: 10, kind: 'sub', lang: 'ur' })], null)[1]).toEqual({
+      key: '1:10',
+      label: 'English + Urdu subtitles',
+      audioId: 1,
+      subId: 10,
+    });
+  });
+
+  it('uses Original for untagged tracks and always includes a third selected audio language in track order', () => {
+    const untagged = [makeTrack({ id: 1, kind: 'audio', lang: null, selected: true })];
+    const untaggedSub = [makeTrack({ id: 10, kind: 'sub', lang: null })];
+    expect(languageChoices(untagged, untaggedSub, null)).toEqual([
+      { key: '1:off', label: 'Original', audioId: 1, subId: null },
+      { key: '1:10', label: 'Original + subtitles', audioId: 1, subId: 10 },
+    ]);
+
+    const three = [
+      makeTrack({ id: 1, kind: 'audio', lang: 'en' }),
+      makeTrack({ id: 2, kind: 'audio', lang: 'fr' }),
+      makeTrack({ id: 3, kind: 'audio', lang: 'de', selected: true }),
+    ];
+    expect(languageChoices(three, [], null).map((c) => c.label)).toEqual(['English', 'German']);
+  });
+
+  it('keeps the exact same button order after selecting each choice', () => {
+    const baseAudio = [
+      makeTrack({ id: 1, kind: 'audio', lang: 'en', selected: true }),
+      makeTrack({ id: 2, kind: 'audio', lang: 'de', selected: false }),
+    ];
+    const baseSubs = [
+      makeTrack({ id: 10, kind: 'sub', lang: 'en', selected: false }),
+      makeTrack({ id: 11, kind: 'sub', lang: 'ur', selected: false }),
+    ];
+    const initial = languageChoices(baseAudio, baseSubs, null);
+    expect(initial.map((c) => c.label)).toEqual(['English', 'English + subtitles', 'German']);
+
+    let remembered: number | null = null;
+    for (const choice of initial) {
+      if (choice.subId !== null) remembered = choice.subId;
+      const nextAudio = baseAudio.map((t) => ({ ...t, selected: t.id === choice.audioId }));
+      const nextSubs = baseSubs.map((t) => ({ ...t, selected: t.id === choice.subId }));
+      const after = languageChoices(nextAudio, nextSubs, remembered);
+      expect(after).toEqual(initial);
+    }
+  });
+});
+
+describe('playerEpisodeSubtitle', () => {
+  it('formats S1 E3 · Title from detail or falls back to display name', () => {
+    expect(playerEpisodeSubtitle('Hollow Road', 'Hollow Road · S1 E3 The Long Way Home', 'tt1:1:3', makeVideo(1, 3, 'The Long Way Home'))).toBe(
+      'S1 E3 · The Long Way Home',
+    );
+    expect(playerEpisodeSubtitle('Hollow Road', 'Hollow Road · S1 E3 The Long Way Home', 'tt1:1:3', null)).toBe(
+      'S1 E3 · The Long Way Home',
+    );
+    expect(playerEpisodeSubtitle('Hollow Road', 'Hollow Road · S1 E3', 'tt1:1:3', null)).toBe('S1 E3');
   });
 });

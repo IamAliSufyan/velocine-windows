@@ -3,10 +3,11 @@ import { enterFullscreen, leaveFullscreen } from './fullscreen';
 import {
   Activity,
   ArrowLeft,
-  AudioLines,
   Cast,
   Download,
+  Ellipsis,
   Gauge,
+  Languages,
   Layers,
   ListVideo,
   Maximize,
@@ -18,7 +19,6 @@ import {
   RotateCcw,
   RotateCw,
   SkipForward,
-  Subtitles,
   Volume2,
   VolumeX,
 } from 'lucide-preact';
@@ -26,9 +26,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as api from './api';
 import type { DownloadsStore } from './Downloads';
 import { findDoneDownloadForVideo } from './downloadsText';
+import { Menu, type MenuAnchor, type MenuItem } from './Menu';
 import { friendlyError } from './pages';
 import { EpisodesDrawer, MiniPlayer, SourcesDrawer, UpNextCard } from './PlayerDrawers';
 import {
+  activeLanguageLabel,
   chapterAt,
   subtitlePositionForControls,
   segmentAt,
@@ -39,6 +41,7 @@ import {
   DEFAULT_SETTINGS,
   type DrawerKind,
   episodeBefore,
+  FIT_MODES,
   fitLabel,
   formatDelay,
   formatEpisodeDisplayName,
@@ -48,9 +51,12 @@ import {
   hoverBucket,
   isTextInput,
   keptSettings,
+  type LanguageChoice,
+  languageChoices,
   matchEpisodeSource,
   nextFit,
   type PanelKind,
+  playerEpisodeSubtitle,
   type PlayerSettings,
   type PlayingWhat,
   previousAction,
@@ -159,11 +165,19 @@ export function Player(props: {
   const [full, setFull] = useState(false);
   const [mini, setMini] = useState(false);
   const [playerGeometry, setPlayerGeometry] = useState(0);
+  const [playerSize, setPlayerSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 0,
+    height: typeof window !== 'undefined' ? window.innerHeight : 0,
+  }));
   const [resting, setResting] = useState(false);
   const [overBars, setOverBars] = useState(false);
   const [scrubbing, setScrubbing] = useState(false);
   const [panel, setPanel] = useState<OpenPanel | null>(null);
   const [drawer, setDrawer] = useState<OpenDrawer | null>(null);
+  const [moreAnchor, setMoreAnchor] = useState<MenuAnchor | null>(null);
+  const [moreView, setMoreView] = useState<'root' | 'fit'>('root');
+  const [rememberedSubId, setRememberedSubId] = useState<number | null>(null);
+  const [logoBroken, setLogoBroken] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [stats, setStats] = useState<api.PlayerStats | null>(null);
   const [showRemaining, setShowRemaining] = useState(readTimeLeftPref);
@@ -219,6 +233,9 @@ export function Player(props: {
   const panelRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const subtitlesExpandedBtnRef = useRef<HTMLButtonElement>(null);
+  const subtitlesCompactBtnRef = useRef<HTMLButtonElement>(null);
   const triggerRefs = useRef<Record<TriggerKind, HTMLButtonElement | null>>({
     subtitles: null,
     audio: null,
@@ -231,6 +248,7 @@ export function Player(props: {
   const lastDrawerKind = useRef<DrawerKind | null>(null);
   const returnPanelFocusRef = useRef(false);
   const returnDrawerFocusRef = useRef(false);
+  const lastSentSideRoomRef = useRef(-1);
 
   // Live refs for event listeners and async callbacks.
   const playKeyRef = useRef(playKey);
@@ -266,7 +284,15 @@ export function Player(props: {
   const detailRef = useRef(detail);
   detailRef.current = detail;
 
-  const keepShown = !loaded || paused || casting !== null || panel !== null || drawer !== null || overBars || scrubbing;
+  const keepShown =
+    !loaded ||
+    paused ||
+    casting !== null ||
+    panel !== null ||
+    drawer !== null ||
+    moreAnchor !== null ||
+    overBars ||
+    scrubbing;
   const keepShownRef = useRef(keepShown);
   keepShownRef.current = keepShown;
 
@@ -397,7 +423,11 @@ export function Player(props: {
       }
       setPanel(null);
       setDrawer(null);
+      setMoreAnchor(null);
+      setMoreView('root');
       clearHover();
+      lastSentSideRoomRef.current = 0;
+      void api.playerSet({ kind: 'sideRoom', value: 0 });
       await api.setMini(true);
       setMini(true);
       miniRef.current = true;
@@ -419,6 +449,37 @@ export function Player(props: {
 
   const mute = (announce = false) => changeVolume(volume ? 0 : lastVolume.current, announce);
 
+  function closeMore() {
+    setMoreAnchor(null);
+    setMoreView('root');
+  }
+
+  function focusTrigger(kind: TriggerKind) {
+    if (kind === 'cast' || kind === 'sources') {
+      moreBtnRef.current?.focus();
+      return;
+    }
+    if (kind === 'subtitles' || kind === 'audio') {
+      const expanded = subtitlesExpandedBtnRef.current;
+      const compact = subtitlesCompactBtnRef.current;
+      const visible =
+        (expanded && expanded.offsetParent !== null ? expanded : null) ??
+        (compact && compact.offsetParent !== null ? compact : null) ??
+        expanded ??
+        compact;
+      visible?.focus();
+      return;
+    }
+    triggerRefs.current[kind]?.focus();
+  }
+
+  function startOver() {
+    setTime(0);
+    timeRef.current = 0;
+    void api.seekTo(0);
+    wake();
+  }
+
   function closePanel(returnFocus: boolean) {
     returnPanelFocusRef.current = returnFocus;
     setPanel(null);
@@ -430,7 +491,9 @@ export function Player(props: {
   }
 
   function togglePanel(kind: PanelKind, byKey: boolean) {
-    setDrawer(null);
+    closeMore();
+    // The speed and cast panels fit next to a drawer; audio and subtitles take its place.
+    if (!sideOpen || kind === 'subtitles' || kind === 'audio') setDrawer(null);
     setPanel((prev) => {
       if (prev?.kind === kind) {
         returnPanelFocusRef.current = true;
@@ -441,6 +504,7 @@ export function Player(props: {
   }
 
   function toggleDrawer(kind: DrawerKind, byKey: boolean) {
+    closeMore();
     setPanel(null);
     setDrawer((prev) => {
       if (
@@ -455,6 +519,7 @@ export function Player(props: {
   }
 
   function openSourcesFor(targetVideo: api.Video, initialStreams: api.StreamItem[] | null, byKey: boolean) {
+    closeMore();
     setPanel(null);
     setDrawer({ kind: 'sources', byKey, targetVideo, initialStreams });
   }
@@ -594,6 +659,7 @@ export function Player(props: {
   function selectPrimarySub(id: number | null) {
     setActiveAddonPrimary(null);
     subtitlesOffRef.current = id === null;
+    if (id !== null) setRememberedSubId(id);
     void api.playerSet({ kind: 'subtitle', value: id });
     if (id === null) {
       setActiveAddonSecondary(null);
@@ -678,8 +744,17 @@ export function Player(props: {
   useEffect(() => {
     const player = playerRootRef.current;
     const controls = controlsRef.current;
-    if (!player || !controls || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setPlayerGeometry((v) => v + 1));
+    if (!player || !controls) return;
+    const measure = () => {
+      const rect = player.getBoundingClientRect();
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      setPlayerSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      setPlayerGeometry((v) => v + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
     observer.observe(player);
     observer.observe(controls);
     return () => observer.disconnect();
@@ -688,11 +763,34 @@ export function Player(props: {
     if (!loaded || casting) return;
     const chosen = 100 - settings.subtitleHeight;
     const player = playerRootRef.current?.getBoundingClientRect();
-    // The seek bar, not the fade above it.
+    // Row 1 (Play + seek bar), not the fade above it.
     const controls = controlsRef.current?.firstElementChild?.getBoundingClientRect();
     const value = subtitlePositionForControls(chosen, barShown, controls && player ? controls.top - player.top : 0, player?.height ?? 0);
     void api.playerSet({ kind: 'subtitlePosition', value });
   }, [loaded, barShown, settings.subtitleHeight, casting, playerGeometry]);
+
+  const hasSidePanel = drawer !== null || panel?.kind === 'subtitles' || panel?.kind === 'audio';
+  const sideOpen = hasSidePanel && playerSize.width >= 900;
+  const sideRoomRatio = sideOpen && playerSize.width > 0 ? 400 / playerSize.width : 0;
+
+  useEffect(() => {
+    if (!loaded || casting || mini) {
+      if (!loaded || casting) lastSentSideRoomRef.current = -1;
+      return;
+    }
+    if (lastSentSideRoomRef.current === sideRoomRatio) return;
+    lastSentSideRoomRef.current = sideRoomRatio;
+    void api.playerSet({ kind: 'sideRoom', value: sideRoomRatio });
+  }, [loaded, casting, mini, sideRoomRatio]);
+
+  useEffect(() => {
+    const primarySub = tracks.find((t) => t.kind === 'sub' && t.selected && !t.secondary);
+    if (primarySub) setRememberedSubId(primarySub.id);
+  }, [tracks]);
+
+  useEffect(() => {
+    setLogoBroken(false);
+  }, [props.what?.title.logo]);
 
   // Listen to player events once for the lifetime of the Player mount, and clean up on unmount.
   useEffect(() => {
@@ -828,11 +926,15 @@ export function Player(props: {
     addonLoadedRef.current = false;
     setActiveAddonPrimary(null);
     setActiveAddonSecondary(null);
+    setRememberedSubId(null);
     setUpNext(null);
     upNextAskedRef.current = false;
     setUpNextRefused(false);
     setPanel(null);
     setDrawer(null);
+    setMoreAnchor(null);
+    setMoreView('root');
+    lastSentSideRoomRef.current = -1;
     prevLookupSeqRef.current += 1;
 
     clearTimeout(hoverTimerRef.current);
@@ -963,6 +1065,14 @@ export function Player(props: {
     loadSeriesDetail();
   }, [drawer?.kind, props.what?.title.id, props.what?.title.type, detail, detailLoading, loadSeriesDetail]);
 
+  // Load series detail once when paused so the pause screen can show the episode overview.
+  useEffect(() => {
+    if (!paused || !loaded || !props.what || props.what.title.type !== 'series') return;
+    const key = `${props.what.title.type}:${props.what.title.id}`;
+    if (detailTitleKeyRef.current === key) return;
+    loadSeriesDetail();
+  }, [paused, loaded, props.what?.title.id, props.what?.title.type, loadSeriesDetail]);
+
   // Move focus into an opened panel, and back to its button when closed.
   useEffect(() => {
     if (panel) {
@@ -976,7 +1086,7 @@ export function Player(props: {
       target?.focus();
     } else if (returnPanelFocusRef.current && lastPanelKind.current) {
       returnPanelFocusRef.current = false;
-      triggerRefs.current[lastPanelKind.current]?.focus();
+      focusTrigger(lastPanelKind.current);
     }
   }, [panel?.kind]);
 
@@ -993,7 +1103,7 @@ export function Player(props: {
       target?.focus();
     } else if (returnDrawerFocusRef.current && lastDrawerKind.current) {
       returnDrawerFocusRef.current = false;
-      triggerRefs.current[lastDrawerKind.current]?.focus();
+      focusTrigger(lastDrawerKind.current);
     }
   }, [drawer?.kind]);
 
@@ -1021,9 +1131,18 @@ export function Player(props: {
 
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
 
-      // Let an open popover Menu handle Escape and its own arrow navigation first.
+      // Let an open popover Menu handle Escape and its own navigation/selection first.
       if (document.querySelector('.menu-popover')) {
-        if (k === 'Escape' || k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End') {
+        if (
+          k === 'Escape' ||
+          k === 'ArrowDown' ||
+          k === 'ArrowUp' ||
+          k === 'Home' ||
+          k === 'End' ||
+          k === ' ' ||
+          k === 'Enter' ||
+          k === 'Tab'
+        ) {
           return;
         }
       }
@@ -1292,6 +1411,36 @@ export function Player(props: {
   const bufferedPct = duration > 0 ? Math.max(donePct, Math.min(100, (buffered / duration) * 100)) : 0;
   const subTracks = tracks.filter((t) => t.kind === 'sub');
   const audioTracks = tracks.filter((t) => t.kind === 'audio');
+  const selectedAudioId = audioTracks.find((t) => t.selected)?.id ?? null;
+  const selectedSubId = subTracks.find((t) => t.selected && !t.secondary)?.id ?? null;
+  const hasSelectedSub = selectedSubId !== null || activeAddonPrimary !== null;
+  const langChoices = languageChoices(audioTracks, subTracks, rememberedSubId);
+  const compactLangLabel = activeLanguageLabel(audioTracks, subTracks, langChoices, activeAddonPrimary !== null);
+  const isSubAudioOpen = panel?.kind === 'subtitles' || panel?.kind === 'audio';
+  const currentVideo =
+    isSeries && props.what && detail ? (detail.videos.find((v) => v.id === props.what?.videoId) ?? null) : null;
+  const episodeSubtitle =
+    isSeries && props.what
+      ? playerEpisodeSubtitle(props.what.title.name, props.name, props.what.videoId, currentVideo)
+      : null;
+  const pauseDesc = props.what
+    ? isSeries
+      ? (currentVideo?.overview?.trim() || null)
+      : ((detail?.description ?? props.what.title.description)?.trim() || null)
+    : null;
+  const showPauseInfo = Boolean(
+    props.what &&
+      paused &&
+      loaded &&
+      !casting &&
+      !scrubbing &&
+      !panel &&
+      !drawer &&
+      !moreAnchor &&
+      !showStats &&
+      playerSize.width >= 820 &&
+      playerSize.height >= 560,
+  );
   const hoverChapter = hoverSeek ? chapterAt(chapters, hoverSeek.time) : null;
   const estTextWidth = Math.min(240, Math.max(72, (hoverChapter?.title?.length ?? 0) * 7 + 28));
   const estBubbleWidth = hoverImg ? Math.max(176, estTextWidth) : estTextWidth;
@@ -1299,16 +1448,99 @@ export function Player(props: {
   const bubbleLeft = hoverSeek ? clampBubbleX(hoverSeek.pointerX, hoverSeek.trackWidth, bubbleWidth, 8) : 0;
   const secondsLeft = upNext && !upNextRefused ? upNextSecondsLeft(time, duration) : null;
   const showUpNextCard = Boolean(upNext && secondsLeft !== null && !panel && !drawer);
+  const speedDisplay = `${Math.round(settings.speed * 100) / 100}×`;
+
+  const isChoiceActive = (choice: LanguageChoice) =>
+    choice.audioId === selectedAudioId &&
+    choice.subId === selectedSubId &&
+    (choice.subId !== null || activeAddonPrimary === null);
+
+  function applyLanguageChoice(choice: LanguageChoice) {
+    if (choice.audioId !== selectedAudioId) {
+      void api.playerSet({ kind: 'audio', value: choice.audioId });
+    }
+    selectPrimarySub(choice.subId);
+  }
+
+  function toggleAudioSubPanel() {
+    if (isSubAudioOpen) closePanel(true);
+    else togglePanel('subtitles', false);
+  }
+
+  const moreMenuItems: MenuItem[] =
+    moreView === 'fit'
+      ? FIT_MODES.map((m) => ({
+          id: m.value,
+          label: m.label,
+          checked: settings.fit === m.value,
+          onSelect: () => setFit(m.value, true),
+        }))
+      : [
+          {
+            id: 'picture-size',
+            label: 'Picture size',
+            icon: <Proportions size={20} />,
+            value: fitLabel(settings.fit),
+            disabled: casting !== null,
+            keepOpen: true,
+            onSelect: () => setMoreView('fit'),
+          },
+          ...(props.what
+            ? [
+                {
+                  id: 'sources',
+                  label: 'Sources',
+                  icon: <Layers size={20} />,
+                  value: props.what.source.facts.resolution ?? undefined,
+                  onSelect: () => toggleDrawer('sources', false),
+                },
+              ]
+            : []),
+          {
+            id: 'cast',
+            label: 'Cast to a TV',
+            icon: <Cast size={20} />,
+            value: casting ? casting.device.name : undefined,
+            onSelect: () => togglePanel('cast', false),
+          },
+          ...(props.what
+            ? [
+                {
+                  id: 'download',
+                  label: 'Download',
+                  icon: <Download size={20} />,
+                  onSelect: () => void addCurrentDownload(),
+                },
+              ]
+            : []),
+          {
+            id: 'mini',
+            label: 'Mini window',
+            icon: <PictureInPicture2 size={20} />,
+            disabled: props.big,
+            onSelect: () => void setMiniMode(true),
+          },
+          {
+            id: 'stats',
+            label: 'Playback details',
+            icon: <Activity size={20} />,
+            value: showStats ? 'On' : undefined,
+            onSelect: () => setShowStats((s) => !s),
+          },
+        ];
 
   return (
     <div
       ref={playerRootRef}
-      class={`player ${hide ? 'resting' : ''}`}
+      class={`player ${hide ? 'resting' : ''} ${sideOpen ? 'side-open' : ''} ${showPauseInfo ? 'pause-info-shown' : ''}`}
       onMouseMove={wake}
       onMouseDown={(e) => {
         if (!panel && !drawer) return;
         const target = e.target as Element | null;
         if (target?.closest('.player-panel, .player-drawer, .menu-popover, [data-panel-trigger], [data-drawer-trigger]')) {
+          return;
+        }
+        if (sideOpen && target?.closest('.bar, .controls')) {
           return;
         }
         const onControl = Boolean(target?.closest('button, input'));
@@ -1342,6 +1574,29 @@ export function Player(props: {
         </div>
       )}
 
+      {props.what && (
+        <>
+          <div class={`pause-shade ${showPauseInfo ? 'shown' : ''}`} aria-hidden="true" />
+          <div
+            class={`pause-info ${showPauseInfo ? 'shown' : ''} ${hasSelectedSub ? 'lifted' : ''}`}
+            aria-hidden={!showPauseInfo || undefined}
+          >
+            {props.what.title.logo && !logoBroken ? (
+              <img
+                class="pause-info-logo"
+                src={props.what.title.logo}
+                alt={props.what.title.name}
+                onError={() => setLogoBroken(true)}
+              />
+            ) : (
+              <div class="pause-info-title">{props.what.title.name}</div>
+            )}
+            {isSeries && episodeSubtitle && <div class="pause-info-sub">{episodeSubtitle}</div>}
+            {pauseDesc && <p class="pause-info-desc">{pauseDesc}</p>}
+          </div>
+        </>
+      )}
+
       <div class={`feedback-pill ${feedback ? 'shown' : ''}`} role="status" aria-live="polite">
         {feedback}
       </div>
@@ -1361,38 +1616,62 @@ export function Player(props: {
         onMouseEnter={() => setOverBars(true)}
         onMouseLeave={() => setOverBars(false)}
       >
-        <button type="button" class="icon-button" title="Back (Esc)" aria-label="Back" onClick={props.onClose}>
+        <button type="button" class="pbtn bar-back" title="Back (Esc)" aria-label="Back" onClick={props.onClose}>
           <ArrowLeft size={22} />
+          <span class="pbtn-label">Back</span>
         </button>
-        <span class="name" data-tauri-drag-region>
-          {props.name}
-        </span>
-        <div class="bar-right">
+        <button type="button" class="pbtn" title="Start over (0)" aria-label="Start over" onClick={startOver}>
+          <RotateCcw size={19} />
+          <span class="pbtn-label">Start over</span>
+        </button>
+        {props.what && upNext && (
           <button
             type="button"
-            class={`icon-button ${showStats ? 'active' : ''}`}
-            title="Stats (Ctrl+Shift+D)"
-            aria-label="Stats"
-            aria-pressed={showStats}
-            onClick={() => setShowStats((s) => !s)}
+            class="pbtn"
+            title="Next episode (N)"
+            aria-label="Next episode"
+            onClick={() => goNext(false)}
           >
-            <Activity size={19} />
+            <SkipForward size={19} />
+            <span class="pbtn-label">Next episode</span>
           </button>
-          <button
-            type="button"
-            class="icon-button"
-            title="Full screen (F)"
-            aria-label={full ? 'Exit full screen' : 'Full screen'}
-            onClick={() => void fullscreen(!full)}
-          >
-            {full ? <Minimize size={20} /> : <Maximize size={20} />}
-          </button>
+        )}
+        <span class="bar-spacer" data-tauri-drag-region />
+        <div class="name" data-tauri-drag-region>
+          <span class="name-title" data-tauri-drag-region>
+            {props.what ? props.what.title.name : props.name}
+          </span>
+          {isSeries && episodeSubtitle && (
+            <span class="name-sub" data-tauri-drag-region>
+              {episodeSubtitle}
+            </span>
+          )}
         </div>
       </div>
 
       {panel && (
         <PlayerPanel
           title={PANEL_TITLES[panel.kind]}
+          side={isSubAudioOpen}
+          tabs={
+            isSubAudioOpen
+              ? [
+                  {
+                    id: 'audio',
+                    label: 'Audio',
+                    active: panel.kind === 'audio',
+                    onSelect: () => setPanel((p) => (p ? { ...p, kind: 'audio' } : { kind: 'audio', byKey: false })),
+                  },
+                  {
+                    id: 'subtitles',
+                    label: 'Subtitles',
+                    active: panel.kind === 'subtitles',
+                    onSelect: () =>
+                      setPanel((p) => (p ? { ...p, kind: 'subtitles' } : { kind: 'subtitles', byKey: false })),
+                  },
+                ]
+              : undefined
+          }
           animate={!panel.byKey}
           panelRef={panelRef}
           onClose={() => closePanel(true)}
@@ -1526,88 +1805,171 @@ export function Player(props: {
         onMouseEnter={() => setOverBars(true)}
         onMouseLeave={() => setOverBars(false)}
       >
-        <div
-          class={`seek-wrap ${scrubbing ? 'scrubbing' : ''}`}
-          onMouseMove={(e) => {
-            if (duration <= 0) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const pointerX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-            const ratio = rect.width > 0 ? pointerX / rect.width : 0;
-            handleSeekHover(ratio * duration, pointerX, rect.width);
-          }}
-          onMouseLeave={clearHover}
-        >
-          {hoverSeek && duration > 0 && (
-            <div ref={bubbleRef} class={`seek-bubble ${hoverImg ? 'has-img' : ''}`} style={{ left: `${bubbleLeft}px` }}>
-              {hoverImg && <img class="seek-bubble-img" src={hoverImg} width={160} height={90} alt="" />}
-              <span class="seek-bubble-time">{clock(hoverSeek.time)}</span>
-              {hoverChapter?.title && <span class="seek-bubble-chapter">{hoverChapter.title}</span>}
-            </div>
-          )}
-          <div class="seek-rail" aria-hidden="true">
-            <div class="seek-buffered" style={{ width: `${bufferedPct}%` }} />
-            <div class="seek-played" style={{ width: `${donePct}%` }} />
-            {duration > 0 &&
-              chapters.map((ch, idx) => {
-                if (ch.time <= 0 || ch.time >= duration) return null;
-                return <i key={idx} class="seek-tick" style={{ left: `${(ch.time / duration) * 100}%` }} />;
-              })}
-          </div>
-          <div class="seek-thumb" style={{ left: `${donePct}%` }} aria-hidden="true" />
-          <input
-            class="seek-input"
-            type="range"
-            min={0}
-            max={duration || 1}
-            value={time}
-            aria-label="Position"
-            aria-valuetext={clock(time)}
-            onPointerDown={() => setScrubbing(true)}
-            onPointerUp={() => setScrubbing(false)}
-            onPointerCancel={() => setScrubbing(false)}
-            onChange={() => setScrubbing(false)}
-            onBlur={() => setScrubbing(false)}
-            onInput={(e) => {
-              const t = +e.currentTarget.value;
-              setTime(t);
-              timeRef.current = t;
-              void api.seekTo(t);
+        <div class="controls-row-1">
+          <button
+            type="button"
+            class="pbtn icon play-btn"
+            title={paused ? 'Play (Space)' : 'Pause (Space)'}
+            aria-label={paused ? 'Play' : 'Pause'}
+            onClick={() => void api.togglePause()}
+          >
+            {paused ? <Play size={26} fill="currentColor" /> : <Pause size={26} fill="currentColor" />}
+          </button>
+          <button
+            type="button"
+            class="pbtn icon"
+            title={`Back ${skipStep} seconds (Left)`}
+            aria-label={`Back ${skipStep} seconds`}
+            onClick={() => skip(-skipStep)}
+          >
+            <span class="jump-icon" aria-hidden="true">
+              <RotateCcw size={28} strokeWidth={1.7} />
+              <b>{skipStep}</b>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="pbtn icon"
+            title={`Forward ${skipStep} seconds (Right)`}
+            aria-label={`Forward ${skipStep} seconds`}
+            onClick={() => skip(skipStep)}
+          >
+            <span class="jump-icon" aria-hidden="true">
+              <RotateCw size={28} strokeWidth={1.7} />
+              <b>{skipStep}</b>
+            </span>
+          </button>
+          <time class="player-elapsed">{clock(time)}</time>
+          <div
+            class={`seek-wrap ${scrubbing ? 'scrubbing' : ''}`}
+            onMouseMove={(e) => {
+              if (duration <= 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pointerX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+              const ratio = rect.width > 0 ? pointerX / rect.width : 0;
+              handleSeekHover(ratio * duration, pointerX, rect.width);
             }}
-          />
+            onMouseLeave={clearHover}
+          >
+            {hoverSeek && duration > 0 && (
+              <div ref={bubbleRef} class={`seek-bubble ${hoverImg ? 'has-img' : ''}`} style={{ left: `${bubbleLeft}px` }}>
+                {hoverImg && <img class="seek-bubble-img" src={hoverImg} width={160} height={90} alt="" />}
+                <span class="seek-bubble-time">{clock(hoverSeek.time)}</span>
+                {hoverChapter?.title && <span class="seek-bubble-chapter">{hoverChapter.title}</span>}
+              </div>
+            )}
+            <div class="seek-rail" aria-hidden="true">
+              <div class="seek-buffered" style={{ width: `${bufferedPct}%` }} />
+              <div class="seek-played" style={{ width: `${donePct}%` }} />
+              {duration > 0 &&
+                chapters.map((ch, idx) => {
+                  if (ch.time <= 0 || ch.time >= duration) return null;
+                  return <i key={idx} class="seek-tick" style={{ left: `${(ch.time / duration) * 100}%` }} />;
+                })}
+            </div>
+            <div class="seek-thumb" style={{ left: `${donePct}%` }} aria-hidden="true" />
+            <input
+              class="seek-input"
+              type="range"
+              min={0}
+              max={duration || 1}
+              value={time}
+              aria-label="Position"
+              aria-valuetext={clock(time)}
+              onPointerDown={() => setScrubbing(true)}
+              onPointerUp={() => setScrubbing(false)}
+              onPointerCancel={() => setScrubbing(false)}
+              onChange={() => setScrubbing(false)}
+              onBlur={() => setScrubbing(false)}
+              onInput={(e) => {
+                const t = +e.currentTarget.value;
+                setTime(t);
+                timeRef.current = t;
+                void api.seekTo(t);
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            class="player-time"
+            title={showRemaining ? 'Hide end time' : 'Show end time'}
+            onClick={toggleTimeDisplay}
+          >
+            {showRemaining && duration > 0
+              ? formatRemaining(time, duration, settings.speed, Date.now())
+              : `-${clock(Math.max(0, duration - time))}`}
+          </button>
         </div>
 
-        <div class="line">
-          <div class="line-left">
+        <div class="controls-row-2">
+          <div class="row2-left">
+            {langChoices.length > 0 ? (
+              <>
+                <div class="lang-expanded">
+                  {langChoices.map((choice) => {
+                    const active = isChoiceActive(choice);
+                    return (
+                      <button
+                        key={choice.key}
+                        type="button"
+                        class={`pbtn lang ${active ? 'active' : ''}`}
+                        aria-pressed={active}
+                        disabled={casting !== null}
+                        onClick={() => applyLanguageChoice(choice)}
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    ref={subtitlesExpandedBtnRef}
+                    type="button"
+                    data-panel-trigger="subtitles"
+                    class={`pbtn lang ${isSubAudioOpen ? 'active' : ''}`}
+                    title="Audio & subtitles (C)"
+                    aria-expanded={isSubAudioOpen}
+                    disabled={casting !== null}
+                    onClick={toggleAudioSubPanel}
+                  >
+                    Other…
+                  </button>
+                </div>
+                <button
+                  ref={subtitlesCompactBtnRef}
+                  type="button"
+                  data-panel-trigger="subtitles"
+                  class={`pbtn lang lang-compact ${isSubAudioOpen ? 'active' : ''}`}
+                  title="Audio & subtitles (C)"
+                  aria-label={`Audio & subtitles: ${compactLangLabel}`}
+                  aria-expanded={isSubAudioOpen}
+                  disabled={casting !== null}
+                  onClick={toggleAudioSubPanel}
+                >
+                  <Languages size={20} />
+                  <span class="pbtn-trunc">{compactLangLabel}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                ref={subtitlesExpandedBtnRef}
+                type="button"
+                data-panel-trigger="subtitles"
+                class={`pbtn lang lang-single ${isSubAudioOpen ? 'active' : ''}`}
+                title="Audio & subtitles (C)"
+                aria-expanded={isSubAudioOpen}
+                disabled={casting !== null}
+                onClick={toggleAudioSubPanel}
+              >
+                <Languages size={20} class="lang-single-icon" />
+                <span class="pbtn-trunc">Audio &amp; subtitles</span>
+              </button>
+            )}
+          </div>
+
+          <div class="row2-right">
             <button
               type="button"
-              class="icon-button"
-              title={paused ? 'Play (Space)' : 'Pause (Space)'}
-              aria-label={paused ? 'Play' : 'Pause'}
-              onClick={() => void api.togglePause()}
-            >
-              {paused ? <Play size={24} fill="currentColor" /> : <Pause size={24} fill="currentColor" />}
-            </button>
-            <button
-              type="button"
-              class="icon-button"
-              title={`Back ${skipStep} seconds (Left)`}
-              aria-label={`Back ${skipStep} seconds`}
-              onClick={() => skip(-skipStep)}
-            >
-              <RotateCcw size={20} />
-            </button>
-            <button
-              type="button"
-              class="icon-button"
-              title={`Forward ${skipStep} seconds (Right)`}
-              aria-label={`Forward ${skipStep} seconds`}
-              onClick={() => skip(skipStep)}
-            >
-              <RotateCw size={20} />
-            </button>
-            <button
-              type="button"
-              class="icon-button"
+              class="pbtn icon"
               title="Mute (M)"
               aria-label={volume ? 'Mute' : 'Unmute'}
               onClick={() => mute(false)}
@@ -1630,21 +1992,6 @@ export function Player(props: {
                 onInput={(e) => changeVolume(+e.currentTarget.value, false)}
               />
             </div>
-            <button
-              type="button"
-              class="player-time"
-              title={showRemaining ? 'Show elapsed time' : 'Show time remaining'}
-              onClick={toggleTimeDisplay}
-            >
-              <time>
-                {showRemaining && duration > 0
-                  ? formatRemaining(time, duration, settings.speed, Date.now())
-                  : `${clock(time)} / ${clock(duration)}`}
-              </time>
-            </button>
-          </div>
-
-          <div class="line-right">
             {isSeries && (
               <button
                 ref={(el) => {
@@ -1652,134 +1999,77 @@ export function Player(props: {
                 }}
                 type="button"
                 data-drawer-trigger="episodes"
-                class={`icon-button ${drawer?.kind === 'episodes' ? 'active' : ''}`}
+                class={`pbtn episodes-btn ${drawer?.kind === 'episodes' ? 'active' : ''}`}
                 title="Episodes (E)"
                 aria-label="Episodes"
                 aria-expanded={drawer?.kind === 'episodes'}
                 onClick={() => toggleDrawer('episodes', false)}
               >
                 <ListVideo size={20} />
+                <span class="pbtn-label">Episodes</span>
               </button>
             )}
-            {props.what && (
-              <button
-                type="button"
-                class="icon-button"
-                title="Download (D)"
-                aria-label="Download (D)"
-                onClick={() => void addCurrentDownload()}
-              >
-                <Download size={20} />
-              </button>
-            )}
-            {props.what && (
-              <button
-                ref={(el) => {
-                  triggerRefs.current.sources = el;
-                }}
-                type="button"
-                data-drawer-trigger="sources"
-                class={`icon-button ${drawer?.kind === 'sources' ? 'active' : ''}`}
-                title="Sources (O)"
-                aria-label="Sources"
-                aria-expanded={drawer?.kind === 'sources'}
-                onClick={() => toggleDrawer('sources', false)}
-              >
-                <Layers size={20} />
-              </button>
-            )}
-            {props.what && upNext && (
-              <button
-                type="button"
-                class="icon-button"
-                title="Next episode (N)"
-                aria-label="Next episode"
-                onClick={() => goNext(false)}
-              >
-                <SkipForward size={20} />
-              </button>
-            )}
-            <button
-              ref={(el) => {
-                triggerRefs.current.subtitles = el;
-              }}
-              type="button"
-              data-panel-trigger="subtitles"
-              class={`icon-button ${panel?.kind === 'subtitles' ? 'active' : ''}`}
-              title="Subtitles (C)"
-              aria-label="Subtitles"
-              aria-expanded={panel?.kind === 'subtitles'}
-              disabled={casting !== null}
-              onClick={() => togglePanel('subtitles', false)}
-            >
-              <Subtitles size={20} />
-            </button>
-            <button
-              ref={(el) => {
-                triggerRefs.current.audio = el;
-              }}
-              type="button"
-              data-panel-trigger="audio"
-              class={`icon-button ${panel?.kind === 'audio' ? 'active' : ''}`}
-              title="Audio (A)"
-              aria-label="Audio"
-              aria-expanded={panel?.kind === 'audio'}
-              disabled={casting !== null}
-              onClick={() => togglePanel('audio', false)}
-            >
-              <AudioLines size={20} />
-            </button>
             <button
               ref={(el) => {
                 triggerRefs.current.speed = el;
               }}
               type="button"
               data-panel-trigger="speed"
-              class={`icon-button ${panel?.kind === 'speed' ? 'active' : ''}`}
+              class={`pbtn speed-btn ${panel?.kind === 'speed' ? 'active' : ''}`}
               title="Speed (S)"
-              aria-label="Speed"
+              aria-label={`Speed: ${formatSpeed(settings.speed)}`}
               aria-expanded={panel?.kind === 'speed'}
               disabled={casting !== null}
               onClick={() => togglePanel('speed', false)}
             >
               <Gauge size={20} />
+              <span>{speedDisplay}</span>
             </button>
             <button
+              ref={moreBtnRef}
               type="button"
-              class="icon-button"
-              title={`Picture: ${fitLabel(settings.fit)} (V)`}
-              aria-label={`Picture: ${fitLabel(settings.fit)}`}
-              disabled={casting !== null}
-              onClick={() => setFit(nextFit(settings.fit), true)}
-            >
-              <Proportions size={20} />
-            </button>
-            <button
-              ref={(el) => {
-                triggerRefs.current.cast = el;
+              data-panel-trigger="more"
+              class={`pbtn icon ${moreAnchor ? 'active' : ''}`}
+              title="More"
+              aria-label="More"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(moreAnchor)}
+              onClick={() => {
+                if (moreAnchor) {
+                  closeMore();
+                } else if (moreBtnRef.current) {
+                  if (panel && !isSubAudioOpen) closePanel(false);
+                  setMoreView('root');
+                  setMoreAnchor({ kind: 'element', el: moreBtnRef.current, align: 'right' });
+                }
               }}
-              type="button"
-              data-panel-trigger="cast"
-              class={`icon-button ${panel?.kind === 'cast' || casting ? 'active' : ''}`}
-              title="Cast to a TV (T)"
-              aria-label="Cast to a TV"
-              aria-expanded={panel?.kind === 'cast'}
-              onClick={() => togglePanel('cast', false)}
             >
-              <Cast size={20} />
+              <Ellipsis size={22} />
             </button>
             <button
               type="button"
-              class="icon-button"
-              title="Mini player (P)"
-              aria-label="Mini player"
-              onClick={() => void setMiniMode(true)}
+              class="pbtn icon"
+              title="Full screen (F)"
+              aria-label={full ? 'Exit full screen' : 'Full screen'}
+              onClick={() => void fullscreen(!full)}
             >
-              <PictureInPicture2 size={20} />
+              {full ? <Minimize size={20} /> : <Maximize size={20} />}
             </button>
           </div>
         </div>
       </div>
+
+      <Menu
+        anchor={moreAnchor}
+        label={moreView === 'fit' ? 'Picture size' : 'More'}
+        class="player-more-menu"
+        width={moreView === 'fit' ? 220 : 310}
+        items={moreMenuItems}
+        onClose={() => {
+          closeMore();
+          moreBtnRef.current?.focus();
+        }}
+      />
     </div>
   );
 }

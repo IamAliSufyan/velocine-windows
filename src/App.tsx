@@ -23,6 +23,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Addons } from './Addons';
 import * as api from './api';
+import brand from './brand.png';
 import { Calendar } from './Calendar';
 import type { LibraryActions } from './Card';
 import { Discover, PreviewDrawer } from './Discover';
@@ -821,6 +822,10 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
   return (
     <div class={`app ${narrow ? 'narrow' : ''} ${!backdrop || theme.id === 'oled' ? 'solid' : ''}`}>
       <header class="topbar" data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <img src={brand} alt="" width={42} height={28} data-tauri-drag-region />
+          <span data-tauri-drag-region>Velocine</span>
+        </div>
         <button class="icon-button" title="Back (Alt+Left)" aria-label="Back" disabled={!canGoBack(history)} onClick={() => step(-1)}>
           <ArrowLeft size={18} />
         </button>

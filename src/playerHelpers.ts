@@ -597,3 +597,127 @@ export function skipSegments(chapters: readonly Chapter[], duration: number, onl
 export function segmentAt(segments: readonly SkipSegment[], seconds: number): SkipSegment | null {
   return segments.find((s) => seconds >= s.start && seconds < s.end - 2) ?? null;
 }
+
+export interface LanguageChoice {
+  key: string;
+  label: string;
+  audioId: number;
+  subId: number | null;
+}
+
+function trackLanguage(track: Pick<Track, 'lang'>): string | null {
+  const raw = track.lang?.trim();
+  if (!raw) return null;
+  const resolved = languageName(raw);
+  return resolved === 'Unknown' ? null : resolved;
+}
+
+function withSubtitlesLabel(audioLabel: string, audioLang: string | null, subTrack: Pick<Track, 'lang'>): string {
+  const subLang = trackLanguage(subTrack);
+  return subLang && subLang !== audioLang ? `${audioLabel} + ${subLang} subtitles` : `${audioLabel} + subtitles`;
+}
+
+/** Up to 3 quick audio/subtitle buttons in stable track order; empty when only one choice exists. */
+export function languageChoices(
+  audioTracks: readonly Track[],
+  subTracks: readonly Track[],
+  rememberedSubId: number | null = null,
+): LanguageChoice[] {
+  const distinct: { label: string; lang: string | null; track: Track }[] = [];
+  const byLabel = new Map<string, number>();
+
+  for (const track of audioTracks) {
+    const lang = trackLanguage(track);
+    const label = lang ?? 'Original';
+    const existingIdx = byLabel.get(label);
+    if (existingIdx === undefined) {
+      byLabel.set(label, distinct.length);
+      distinct.push({ label, lang, track });
+    } else if (track.selected) {
+      distinct[existingIdx] = { label, lang, track };
+    }
+  }
+
+  if (distinct.length === 0) return [];
+
+  let picked = distinct.slice(0, 2);
+  const selectedIdx = distinct.findIndex((d) => d.track.selected);
+  if (distinct.length > 2 && selectedIdx >= 2) {
+    picked = [distinct[0], distinct[selectedIdx]];
+  }
+
+  const first = picked[0];
+  const selectedSub = subTracks.find((t) => t.selected && !t.secondary) ?? null;
+  const rememberedSub = rememberedSubId !== null ? (subTracks.find((t) => t.id === rememberedSubId) ?? null) : null;
+  const sameLangSub = first.lang ? (subTracks.find((t) => trackLanguage(t) === first.lang) ?? null) : null;
+  const chosenSub = selectedSub ?? rememberedSub ?? sameLangSub ?? subTracks[0] ?? null;
+
+  const out: LanguageChoice[] = [
+    { key: `${first.track.id}:off`, label: first.label, audioId: first.track.id, subId: null },
+  ];
+  if (chosenSub) {
+    out.push({
+      key: `${first.track.id}:${chosenSub.id}`,
+      label: withSubtitlesLabel(first.label, first.lang, chosenSub),
+      audioId: first.track.id,
+      subId: chosenSub.id,
+    });
+  }
+  if (picked[1]) {
+    out.push({
+      key: `${picked[1].track.id}:off`,
+      label: picked[1].label,
+      audioId: picked[1].track.id,
+      subId: null,
+    });
+  }
+
+  return out.length > 1 ? out : [];
+}
+
+/** Label for the collapsed language button when narrow. */
+export function activeLanguageLabel(
+  audioTracks: readonly Track[],
+  subTracks: readonly Track[],
+  choices: readonly LanguageChoice[],
+  hasAddonSub: boolean,
+): string {
+  const audio = audioTracks.find((t) => t.selected) ?? null;
+  const sub = subTracks.find((t) => t.selected && !t.secondary) ?? null;
+  if (audio) {
+    const match = choices.find(
+      (c) => c.audioId === audio.id && c.subId === (sub?.id ?? null) && (c.subId !== null || !hasAddonSub),
+    );
+    if (match) return match.label;
+    const audioLang = trackLanguage(audio);
+    const audioLabel = audioLang ?? 'Original';
+    if (sub) return withSubtitlesLabel(audioLabel, audioLang, sub);
+    if (hasAddonSub) return `${audioLabel} + subtitles`;
+    return audioLabel;
+  }
+  return 'Audio & subtitles';
+}
+
+/** Formats "S1 E3 · Episode title" from loaded detail or falls back to the player display name. */
+export function playerEpisodeSubtitle(
+  titleName: string,
+  displayName: string,
+  videoId: string,
+  video: Pick<Video, 'season' | 'episode' | 'title'> | null,
+): string | null {
+  if (video) return formatEpisodeShort(video);
+  const prefix = `${titleName} · `;
+  if (displayName.startsWith(prefix)) {
+    const rest = displayName.slice(prefix.length).trim();
+    const match = /^(S\d+\s+E\d+)\s+(.+)$/.exec(rest);
+    if (match) return `${match[1]} · ${match[2]}`;
+    if (rest) return rest;
+  }
+  const parts = videoId.split(':');
+  if (parts.length >= 3) {
+    const s = Number(parts[parts.length - 2]);
+    const e = Number(parts[parts.length - 1]);
+    if (Number.isFinite(s) && Number.isFinite(e)) return `S${s} E${e}`;
+  }
+  return null;
+}

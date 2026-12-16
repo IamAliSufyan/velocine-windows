@@ -356,24 +356,17 @@ await step('speed', async () => {
 });
 await step('picture size', async () => {
   await page.wakeMouse();
-  const label = () => page.run(`document.querySelector('[aria-label^="Picture:"]')?.getAttribute('aria-label')`);
-  const first = await label();
-  let prev = first;
-  for (let i = 0; i < 5; i++) {
-    await page.click('[aria-label^="Picture:"]');
-    const next = await until('the next picture size', async () => {
-      const now = await label();
-      return now && now !== prev ? now : false;
-    });
-    expect(`picture size changed to ${next} without a panel`, !(await has('.player-panel')));
-    if (i === 0) picture('24b-picture', '-Video');
-    prev = next;
-  }
-  expect('picture size cycles back after five clicks', prev === first);
+  await page.click('[data-panel-trigger="more"]');
+  await page.run(`[...document.querySelectorAll('.menu-popover button')].find((b) => b.innerText.includes('Picture size')).click()`);
+  await page.run(`[...document.querySelectorAll('.menu-popover button')].find((b) => b.innerText.trim() === 'Fill').click()`);
+  await until('picture size feedback', () => has('.feedback-pill.shown'));
+  expect('picture size selection closes the menu', !(await has('.menu-popover')));
+  picture('24b-picture', '-Video');
 });
 await step('cast', async () => {
   const tv = () => fetch('http://127.0.0.1:11470/test/tv').then((r) => r.json());
-  await page.key('t', 84);
+  await page.click('[data-panel-trigger="more"]');
+  await page.run(`[...document.querySelectorAll('.menu-popover button')].find((b) => b.innerText.includes('Cast to a TV')).click()`);
   await until('Test TV in the cast panel', () => page.run(`document.querySelector('.player-panel')?.innerText.includes('Test TV')`));
   expect('Test TV is listed and VLC is not', await page.run(`!document.querySelector('.player-panel').innerText.includes('VLC')`));
   picture('24c-cast-list', '-Video');

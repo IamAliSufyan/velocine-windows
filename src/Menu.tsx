@@ -10,10 +10,13 @@ export type MenuAnchor =
 export interface MenuItem {
   id: string;
   label: string;
+  icon?: ComponentChildren;
+  value?: string;
   checked?: boolean;
   danger?: boolean;
   disabled?: boolean;
   separator?: boolean;
+  keepOpen?: boolean;
   onSelect: () => void;
 }
 
@@ -26,6 +29,7 @@ export function Menu(props: {
   items?: MenuItem[];
   children?: ComponentChildren;
   width?: number;
+  class?: string;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -83,13 +87,15 @@ export function Menu(props: {
     }
 
     setPos({ left, top, origin: `${originY} ${originX}` });
-  }, [props.anchor, props.items?.length]);
+  }, [props.anchor, props.items?.length, props.label]);
 
   useEffect(() => {
     if (!props.anchor) return;
     const el = ref.current;
     if (el && props.items) {
-      const first = el.querySelector<HTMLButtonElement>('button.menu-item:not(:disabled)');
+      const first =
+        el.querySelector<HTMLButtonElement>('button.menu-item[aria-checked="true"]:not(:disabled)') ??
+        el.querySelector<HTMLButtonElement>('button.menu-item:not(:disabled)');
       first?.focus();
     } else if (el) {
       const focusable = el.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)');
@@ -145,7 +151,7 @@ export function Menu(props: {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onWindow);
     };
-  }, [props.anchor]);
+  }, [props.anchor, props.label]);
 
   if (!props.anchor) return null;
 
@@ -153,7 +159,7 @@ export function Menu(props: {
   return createPortal(
     <div
       ref={ref}
-      class="menu-popover"
+      class={`menu-popover ${props.class ?? ''}`}
       role={props.items ? 'menu' : 'dialog'}
       aria-label={props.label}
       tabIndex={-1}
@@ -175,12 +181,17 @@ export function Menu(props: {
                 disabled={item.disabled}
                 class={`menu-item ${item.danger ? 'danger' : ''}`}
                 onClick={() => {
-                  props.onClose();
+                  if (!item.keepOpen) props.onClose();
                   item.onSelect();
                 }}
               >
-                <span class="menu-check">{item.checked ? <Check size={14} /> : null}</span>
+                {item.icon !== undefined ? (
+                  <span class="menu-icon" aria-hidden="true">{item.icon}</span>
+                ) : (
+                  <span class="menu-check">{item.checked ? <Check size={14} /> : null}</span>
+                )}
                 <span class="menu-label">{item.label}</span>
+                {item.value && <span class="menu-value">{item.value}</span>}
               </button>
             </div>
           ))

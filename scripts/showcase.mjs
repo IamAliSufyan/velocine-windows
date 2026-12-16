@@ -869,6 +869,17 @@ try {
   await sleep(350);
   takePicture('01-player-controls');
 
+  await page.click('[data-panel-trigger="more"]');
+  await until('More menu', () => page.has('.player-more-menu'));
+  takePicture('more-menu');
+  await page.key(...ESC);
+  await until('More menu closed', async () => !(await page.has('.player-more-menu')));
+  await page.key(' ', 32);
+  await until('paused player info', () => page.has('.pause-info.shown'));
+  takePicture('paused-info');
+  await page.key(' ', 32);
+  await sleep(250);
+
   // 2. Speed panel (moving 1x to 1.5x): 60 fps MP4 + PNG
   await page.seekTo(14);
   await sleep(350);
@@ -914,20 +925,18 @@ try {
 
   // 3. Picture size change: PNG (stretch transient feedback-pill timer like drive.mjs)
   await wakeControls();
-  const initialFit = await page.run(`document.querySelector('[aria-label^="Picture:"]')?.getAttribute('aria-label')`);
   await page.run(`window.realTimeout = window.setTimeout; window.setTimeout = (f, ms, ...rest) => window.realTimeout(f, ms * 10, ...rest); 0`);
-  await page.click('[aria-label^="Picture:"]');
-  await until('picture size changed to Fill', () => page.run(`document.querySelector('[aria-label^="Picture:"]')?.getAttribute('aria-label') !== ${JSON.stringify(initialFit)} && !!document.querySelector('.feedback-pill.shown')`));
+  await page.click('[data-panel-trigger="more"]');
+  await page.run(`[...document.querySelectorAll('.player-more-menu button')].find((b) => b.innerText.includes('Picture size')).click()`);
+  await page.run(`[...document.querySelectorAll('.player-more-menu button')].find((b) => b.innerText.trim() === 'Fill').click()`);
+  await until('picture size changed to Fill', () => page.has('.feedback-pill.shown'));
   await sleep(400);
   takePicture('03-picture-size');
   await page.run(`window.setTimeout = window.realTimeout; 0`);
   // Cycle back to the original picture size (Fit).
-  for (let i = 0; i < 6; i++) {
-    const nowFit = await page.run(`document.querySelector('[aria-label^="Picture:"]')?.getAttribute('aria-label')`);
-    if (nowFit === initialFit) break;
-    await page.click('[aria-label^="Picture:"]');
-    await sleep(120);
-  }
+  await page.click('[data-panel-trigger="more"]');
+  await page.run(`[...document.querySelectorAll('.player-more-menu button')].find((b) => b.innerText.includes('Picture size')).click()`);
+  await page.run(`[...document.querySelectorAll('.player-more-menu button')].find((b) => b.innerText.trim() === 'Fit').click()`);
   await until('feedback pill gone', async () => !(await page.has('.feedback-pill.shown')), 5);
 
   // 4. Seek bar preview picture: 60 fps MP4 + PNG
@@ -1085,7 +1094,8 @@ try {
   await page.seekTo(180);
   await sleep(450);
   await wakeControls();
-  await page.click('[data-panel-trigger="audio"]');
+  await page.click('[data-panel-trigger="subtitles"]');
+  await page.click('.player-panel [role="tab"][aria-selected="false"]');
   await until('audio panel loaded', () => page.run(`!!document.querySelector('.player-panel') && !document.querySelector('.player-panel').innerText.includes('Loading devices')`), 10);
   await page.run(`[...document.querySelectorAll('.player-panel button[role="switch"]')].find((b) => b.innerText.includes('Night mode'))?.click()`);
   await sleep(350);
@@ -1102,7 +1112,8 @@ try {
 
   activeRecorder = await startRecording('cast-list', backend, screen);
   await sleep(550);
-  await smoothClick(activeRecorder, 'Open cast list', `document.querySelector('[data-panel-trigger="cast"]')`, 800);
+  await page.click('[data-panel-trigger="more"]');
+  await smoothClick(activeRecorder, 'Open cast list', `[...document.querySelectorAll('.player-more-menu button')].find((b) => b.innerText.includes('Cast to a TV'))`, 800);
   await until('Living Room TV in cast panel', () => page.run(`document.querySelector('.player-panel')?.innerText.includes('Living Room TV')`), 10);
   expect('Living Room TV listed and VLC hidden', await page.run(`!document.querySelector('.player-panel').innerText.includes('VLC')`));
   await sleep(220);

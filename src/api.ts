@@ -186,7 +186,7 @@ export type FitMode = 'fit' | 'fill' | '16:9' | '21:9' | 'stretch';
 
 export type PlayerSetting =
   | { kind: 'audio' | 'subtitle' | 'secondSubtitle'; value: number | null }
-  | { kind: 'audioDelay' | 'subtitleDelay' | 'subtitleSize' | 'subtitlePosition' | 'speed'; value: number }
+  | { kind: 'audioDelay' | 'subtitleDelay' | 'subtitleSize' | 'subtitlePosition' | 'speed' | 'sideRoom'; value: number }
   | { kind: 'subtitleBox' | 'nightMode' | 'dialogueBoost'; value: boolean }
   | { kind: 'fit'; value: FitMode }
   | { kind: 'audioDevice'; value: string | null };

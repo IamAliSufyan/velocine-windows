@@ -12,8 +12,17 @@ import {
   SPEEDS,
 } from './playerHelpers';
 
+export interface PanelTab {
+  id: string;
+  label: string;
+  active: boolean;
+  onSelect: () => void;
+}
+
 export function PlayerPanel(props: {
   title: string;
+  side?: boolean;
+  tabs?: readonly PanelTab[];
   animate: boolean;
   panelRef: RefObject<HTMLDivElement>;
   onClose: () => void;
@@ -22,12 +31,29 @@ export function PlayerPanel(props: {
   return (
     <div
       ref={props.panelRef}
-      class={`player-panel ${props.animate ? 'animate' : ''}`}
+      class={`player-panel ${props.side ? 'side' : ''} ${props.animate ? 'animate' : ''}`}
       role="dialog"
       aria-label={props.title}
     >
       <div class="panel-head">
-        <h3>{props.title}</h3>
+        {props.tabs ? (
+          <div class="panel-tabs" role="tablist" aria-label="Audio and subtitles">
+            {props.tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={tab.active}
+                class={`panel-tab ${tab.active ? 'active' : ''}`}
+                onClick={tab.onSelect}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <h3>{props.title}</h3>
+        )}
         <button type="button" class="panel-close" aria-label={`Close ${props.title}`} onClick={props.onClose}>
           <X size={16} />
         </button>
@@ -306,7 +332,7 @@ export function SubtitlesPanel(props: {
           onChange={props.onSize}
         />
         <RangeRow
-          label="Height"
+          label="Position"
           value={props.settings.subtitleHeight}
           min={0}
           max={100}
