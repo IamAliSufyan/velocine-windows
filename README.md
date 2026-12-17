@@ -12,6 +12,8 @@ Stremio plays your shows. Everything around that is still your job on a PC: skip
   </a>
   <br />
   <sub>Windows 10 or 11 (64-bit) · Open-source, unofficial Stremio client</sub>
+  <br />
+  <a href="https://iamalisufyan.github.io/velocine-windows/">Visit the website</a>
 </p>
 
 <p align="center">

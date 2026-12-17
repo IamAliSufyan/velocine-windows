@@ -1,0 +1,1003 @@
+/* Velocine for Windows — Direction C: "The sofa" */
+
+:root {
+  --bg: #09080d;
+  --app-bg: #0c0b11;
+  --accent: #7b5bf5;
+  --accent-bright: #b58cff;
+  --accent-deep: #6a2bff;
+  --ink-white: #ffffff;
+  --ink-soft: rgba(255, 255, 255, 0.74);
+  --ink-muted: rgba(255, 255, 255, 0.56);
+  --ink-dark: #0c0b11;
+
+  --ease-reveal: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink-white);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: clip;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink-white);
+  overflow-x: clip;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+/* Focus rings */
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 3px;
+}
+
+/* ==========================================================================
+   Floating dark translucent pill navigation
+   ========================================================================== */
+
+.nav-wrap {
+  position: fixed;
+  top: 20px;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.nav-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 8px 7px 14px;
+  border-radius: 16px;
+  background: rgba(14, 13, 20, 0.72);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.32),
+    0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+.nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink-white);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  border-radius: 8px;
+  padding: 2px 4px 2px 0;
+  transition: opacity 150ms ease;
+}
+
+.nav-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  box-shadow: 0 0 12px rgba(123, 91, 245, 0.32);
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-link {
+  display: inline-block;
+  padding: 7px 11px;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.74);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  transition: color 150ms ease, background-color 150ms ease, transform 140ms var(--ease-out);
+}
+
+.nav-link:active {
+  transform: scale(0.97);
+}
+
+.nav-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 15px;
+  border-radius: 10px;
+  background: var(--ink-white);
+  color: var(--ink-dark);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms var(--ease-out), background-color 150ms ease, box-shadow 180ms ease;
+}
+
+.nav-download:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-brand:hover {
+    opacity: 0.88;
+  }
+
+  .nav-link:hover {
+    color: var(--ink-white);
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .nav-download:hover {
+    background: #f2f0ff;
+    box-shadow: 0 4px 18px rgba(123, 91, 245, 0.3);
+  }
+}
+
+@media (max-width: 560px) {
+  .nav-wrap {
+    top: 14px;
+  }
+
+  .nav-pill {
+    gap: 14px;
+    padding: 6px 7px 6px 12px;
+    border-radius: 14px;
+  }
+
+  .nav-links {
+    display: none;
+  }
+
+  .nav-download {
+    padding: 7px 13px;
+    font-size: 13px;
+  }
+}
+
+/* ==========================================================================
+   Shared Typography & Components (Hero + Section 2 + Keycaps + Footer)
+   ========================================================================== */
+
+.tv-hero-ui {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+  height: 100%;
+  padding: clamp(24px, 4.5%, 64px) clamp(20px, 5%, 64px);
+}
+
+.hero-kicker {
+  margin: 0 0 18px;
+  font-size: clamp(12.5px, 1vw, 14px);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.54);
+  text-wrap: balance;
+}
+
+.hero-title {
+  margin: 0 0 22px;
+  font-size: clamp(36px, 5.8vw, 84px);
+  font-weight: 700;
+  letter-spacing: -0.052em;
+  line-height: 1;
+  color: var(--ink-white);
+}
+
+.h1-line {
+  display: block;
+}
+
+.hero-lead {
+  margin: 0 0 30px;
+  max-width: 640px;
+  font-size: clamp(18px, 1.38vw, 20px);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: -0.014em;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.hero-cta-wrap {
+  margin: 0 0 18px;
+}
+
+.btn-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 24px;
+  border-radius: 12px;
+  background: var(--ink-white);
+  color: var(--ink-dark);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.5) inset,
+    0 10px 30px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 140ms var(--ease-out), background-color 160ms ease, box-shadow 200ms var(--ease-out);
+}
+
+.btn-download:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-download:hover {
+    background: #f5f2ff;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.7) inset,
+      0 12px 36px rgba(123, 91, 245, 0.34),
+      0 0 0 1px rgba(181, 140, 255, 0.45);
+  }
+}
+
+.win-icon {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+}
+
+.hero-facts {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.fact-dot {
+  display: inline-block;
+  margin: 0 8px;
+  opacity: 0.5;
+}
+
+/* Section 2 Typography */
+.s2-title {
+  margin: 0 0 14px;
+  font-size: clamp(32px, 4.16vw, 60px);
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  line-height: 1.04;
+  color: var(--ink-white);
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.65);
+  text-wrap: balance;
+}
+
+.s2-text {
+  margin: 0 auto;
+  max-width: 560px;
+  font-size: clamp(15px, 1.38vw, 20px);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: -0.014em;
+  color: rgba(255, 255, 255, 0.8);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
+  text-wrap: balance;
+}
+
+.s2-char {
+  display: inline-block;
+  white-space: pre;
+  opacity: 0;
+  transform: translateY(4px);
+  filter: blur(4px);
+  transition: opacity 260ms var(--ease-out), transform 260ms var(--ease-out), filter 260ms var(--ease-out);
+}
+
+.s2-char.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+
+/* Tactile sculpted mechanical keycaps standing on the wooden sideboard */
+.keycap-group {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms var(--ease-out);
+}
+
+.keycap-group:active {
+  transform: scale(0.97);
+}
+
+.keycap-plus {
+  align-self: center;
+  padding-bottom: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.45);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+  user-select: none;
+}
+
+.keycap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 50px;
+  padding: 5px 6px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #272531 0%, #15141b 58%, #0e0d13 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.22) inset,
+    0 -3px 0 rgba(0, 0, 0, 0.72) inset,
+    0 8px 16px -2px rgba(0, 0, 0, 0.92),
+    0 2px 4px rgba(0, 0, 0, 0.95);
+  transform: translateY(0);
+  transition: transform 120ms var(--ease-out), box-shadow 140ms var(--ease-out), border-color 140ms ease;
+}
+
+.keycap-ctrl {
+  min-width: 72px;
+}
+
+.keycap-k {
+  min-width: 54px;
+}
+
+/* Under-cap violet light spill onto the wooden sideboard when pressed */
+.keycap::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -4px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(123, 91, 245, 0.85) 0%, rgba(123, 91, 245, 0) 75%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.keycap-dish {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #1b1a23 0%, #24222f 100%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45) inset;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.92);
+  user-select: none;
+}
+
+.keycap.is-pressed {
+  transform: translateY(4px);
+  border-color: rgba(181, 140, 255, 0.48);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.14) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.85) inset,
+    0 3px 8px rgba(0, 0, 0, 0.95),
+    0 0 18px rgba(123, 91, 245, 0.34);
+}
+
+.keycap.is-pressed::after {
+  opacity: 1;
+}
+
+.keycap.is-pressed .keycap-dish {
+  color: #ffffff;
+  background: linear-gradient(180deg, #211e30 0%, #2b2740 100%);
+}
+
+.keycap.is-instant {
+  transition-duration: 0ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .keycap-group:hover .keycap:not(.is-pressed) {
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+}
+
+/* App Screenshots inside TV */
+.tv-app-window {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--app-bg);
+}
+
+.tv-app-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+}
+
+.keycap-body {
+  display: contents;
+}
+
+.app-library {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-search {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 50%;
+  object-fit: fill;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.992);
+  transform-origin: 50% 0%;
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+  pointer-events: none;
+}
+
+/* search.png is the top half of the window; this dims the bottom half to match */
+.search-lower-scrim {
+  position: absolute;
+  inset: 50% 0 0;
+  background: rgba(0, 0, 0, 0.455);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+  pointer-events: none;
+}
+
+.app-search.is-open + .search-lower-scrim {
+  opacity: 1;
+}
+
+.app-search.is-instant + .search-lower-scrim {
+  transition-duration: 0ms;
+}
+
+.app-search.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.app-search.is-instant {
+  transition-duration: 0ms;
+}
+
+/* Footer */
+.site-footer {
+  position: relative;
+  z-index: 15;
+  padding: 44px 24px 52px;
+  background: var(--bg);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+.footer-note {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.008em;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   DEFAULT / NO-JS / PREFERS-REDUCED-MOTION LAYOUT
+   Clean static editorial two-section layout — 100% readable, zero travel
+   ========================================================================== */
+
+html:not(.js-motion) .cinema-runway {
+  position: relative;
+  min-height: 100vh;
+}
+
+html:not(.js-motion) .cinema-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 56px;
+  padding: 108px 20px 84px;
+  background:
+    radial-gradient(ellipse 65% 45% at 15% 18%, rgba(255, 180, 102, 0.14), transparent 65%),
+    radial-gradient(ellipse 60% 45% at 50% 62%, rgba(123, 91, 245, 0.14), transparent 70%),
+    var(--bg);
+}
+
+html:not(.js-motion) .room-backdrop,
+html:not(.js-motion) .sofa-layer,
+html:not(.js-motion) .film-grain,
+html:not(.js-motion) .tv-glass-wake,
+html:not(.js-motion) .tv-glass-reflection,
+html:not(.js-motion) .scroll-anchor {
+  display: none;
+}
+
+html:not(.js-motion) .tv-glass,
+html:not(.js-motion) .tv-screen {
+  display: contents;
+}
+
+html:not(.js-motion) .tv-hero-ui {
+  max-width: 960px;
+  height: auto;
+  padding: 56px 32px;
+  border-radius: 16px;
+  background: #0c0b11;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+  order: 1;
+}
+
+html:not(.js-motion) .section2-copy {
+  max-width: 680px;
+  text-align: center;
+  padding-top: 24px;
+  order: 2;
+}
+
+html:not(.js-motion) .tv-library-layer {
+  position: relative;
+  width: 100%;
+  max-width: 920px;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  justify-content: center;
+  order: 3;
+}
+
+html:not(.js-motion) .tv-library-layer .tv-app-window {
+  height: auto;
+  border-radius: 12px;
+}
+
+html:not(.js-motion) .app-search {
+  opacity: 1;
+  transform: none;
+}
+
+html:not(.js-motion) .app-search.is-closed-static {
+  opacity: 0;
+}
+
+html:not(.js-motion) .sideboard-keycaps {
+  order: 5;
+  padding: 16px 36px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(64, 38, 22, 0.72), rgba(32, 18, 10, 0.85));
+  border-top: 1px solid rgba(196, 136, 86, 0.25);
+}
+
+html:not(.js-motion) .s2-char {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+/* ==========================================================================
+   MOTION MODE (JS enabled + prefers-reduced-motion: no-preference)
+   Single continuous sticky cinema living room stage
+   ========================================================================== */
+
+html.js-motion .cinema-runway {
+  position: relative;
+  /* 100vh stage + 220vh Section 1 pull-back + 220vh Section 2 push-in & Ctrl+K */
+  height: 390vh;
+}
+
+html.js-motion .scroll-anchor {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+html.js-motion .scroll-anchor-features {
+  top: 205vh;
+}
+
+html.js-motion .scroll-anchor-questions,
+html.js-motion .scroll-anchor-compare {
+  top: 390vh;
+}
+
+html.js-motion .cinema-stage {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* Room backdrop & camera plane */
+html.js-motion .room-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(180deg, #12100e 0%, #09080d 100%);
+}
+
+html.js-motion .room-camera {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+html.js-motion .room-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  object-position: center top;
+  will-change: opacity;
+}
+html.js-motion .room-blur { opacity: 1; }
+
+
+
+/* Opening warm lamp light washing in from the left viewport edge */
+html.js-motion .lamp-edge-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 44% 72% at 0% 64%, rgba(255, 184, 106, 0.42) 0%, rgba(232, 138, 62, 0.18) 38%, rgba(180, 96, 36, 0) 72%),
+    radial-gradient(ellipse 24% 48% at 0% 72%, rgba(255, 214, 152, 0.28) 0%, rgba(255, 184, 106, 0) 65%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  will-change: opacity;
+}
+
+html.js-motion .cinema-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(8, 7, 12, 0.78) 0%, rgba(8, 7, 12, 0.28) 24%, rgba(8, 7, 12, 0) 44%, rgba(8, 7, 12, 0.35) 100%),
+    radial-gradient(ellipse 88% 82% at 50% 48%, rgba(8, 7, 12, 0) 52%, rgba(8, 7, 12, 0.62) 100%);
+  opacity: 0.9;
+  will-change: opacity;
+}
+
+/* Full-resolution TV screen layer locked to glass corners */
+html.js-motion .tv-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  transform-origin: 0 0;
+  background: #08070c;
+  overflow: hidden;
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px rgba(4, 4, 7, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  will-change: transform;
+}
+
+html.js-motion .tv-glass-wake {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse 76% 62% at 50% 42%, rgba(123, 91, 245, 0.13) 0%, rgba(24, 21, 36, 0.45) 48%, rgba(8, 7, 12, 0) 86%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0) 24%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.1s var(--ease-reveal);
+}
+
+html.js-motion.is-awake .tv-glass-wake {
+  opacity: 1;
+}
+
+
+html.js-motion .tv-glass {
+  position: absolute;
+  inset: 0;
+}
+
+html.js-motion .tv-hero-ui {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  will-change: transform, opacity, filter;
+}
+
+html.js-motion .tv-library-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--app-bg);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity, filter;
+}
+
+html.js-motion .tv-glass-reflection {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: radial-gradient(ellipse 17% 55% at 5% 42%, rgba(255,222,174,.14), transparent 78%), linear-gradient(
+    118deg,
+    rgba(255, 255, 255, 0.045) 0%,
+    rgba(255, 255, 255, 0.015) 26%,
+    rgba(255, 255, 255, 0) 44%,
+    rgba(181, 140, 255, 0.018) 76%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  pointer-events: none;
+  opacity: 0.7;
+  will-change: opacity;
+}
+
+/* Section 2 editorial copy on the darkened upper plaster wall */
+html.js-motion .section2-copy {
+  position: absolute;
+  top: clamp(78px, 10vh, 108px);
+  left: 50%;
+  z-index: 5;
+  width: min(680px, calc(100vw - 36px));
+  text-align: center;
+  opacity: 0;
+  transform: translate3d(-50%, 20px, 0);
+  filter: blur(8px);
+  pointer-events: none;
+  will-change: transform, opacity, filter;
+}
+
+html.js-motion .section2-copy.is-active {
+  pointer-events: auto;
+}
+
+/* Section 2 keycaps standing directly on the walnut sideboard line */
+html.js-motion .sideboard-keycaps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  transform-origin: 50% 100%;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+html.js-motion .sideboard-keycaps.is-active {
+  pointer-events: auto;
+}
+
+/* Foreground Parallax Sofa */
+html.js-motion .sofa-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+html.js-motion .sofa-camera {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
+}
+
+html.js-motion .sofa-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  object-position: center bottom;
+  will-change: opacity;
+}
+html.js-motion .sofa-blur { opacity: 1; }
+
+
+/* Fine 35mm film grain */
+html.js-motion .film-grain {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background-image: url('grain.png');
+  background-repeat: repeat;
+  background-size: 256px 256px;
+  opacity: 0.045;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Opening Choreography (1.6s, once — calm rise out of 9px blur, staggered)
+   ========================================================================== */
+
+html.js-motion .nav-wrap {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+  transition: opacity 0.85s var(--ease-reveal) 0.42s, transform 0.85s var(--ease-reveal) 0.42s;
+}
+
+html.js-motion.is-awake .nav-wrap {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+html.js-motion .reveal-item {
+  opacity: 0;
+  transform: translate3d(0, 22px, 0);
+  filter: blur(9px);
+  transition:
+    opacity 0.95s var(--ease-reveal),
+    transform 0.95s var(--ease-reveal),
+    filter 0.95s var(--ease-reveal);
+}
+
+html.js-motion .reveal-item:nth-of-type(1) { transition-delay: 0.22s; }
+html.js-motion .h1-line:nth-child(1) { transition-delay: 0.31s; }
+html.js-motion .h1-line:nth-child(2) { transition-delay: 0.40s; }
+html.js-motion .hero-lead { transition-delay: 0.49s; }
+html.js-motion .hero-cta-wrap { transition-delay: 0.58s; }
+html.js-motion .hero-facts { transition-delay: 0.67s; }
+
+html.js-motion.is-awake .reveal-item {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  filter: blur(0);
+}
+
+/* Mobile portrait tuning (390x844) */
+@media (max-width: 768px) {
+  html.js-motion .cinema-runway {
+    height: 340vh;
+  }
+
+  .hero-kicker {
+    margin-bottom: 14px;
+    font-size: 12.5px;
+  }
+
+  .hero-title {
+    margin-bottom: 18px;
+    font-size: clamp(34px, 9.6vw, 48px);
+    letter-spacing: -0.048em;
+    line-height: 1.02;
+  }
+  .h1-line { white-space: nowrap; }
+
+  .hero-lead {
+    margin-bottom: 26px;
+    font-size: 15.5px;
+    line-height: 1.48;
+    max-width: 300px;
+  }
+
+  .btn-download {
+    padding: 13px 20px;
+    font-size: 14.5px;
+  }
+
+  .hero-facts {
+    font-size: 12.5px;
+  }
+
+  .fact-dot {
+    margin: 0 6px;
+  }
+
+  html.js-motion .section2-copy {
+    top: clamp(128px, 21svh, 194px);
+    width: calc(100vw - 32px);
+  }
+
+  .s2-title {
+    font-size: clamp(26px, 7.2vw, 36px);
+    margin-bottom: 10px;
+  }
+
+  .s2-text {
+    font-size: 15.5px;
+    line-height: 1.44;
+    max-width: 330px;
+  }
+
+  .keycap {
+    height: 46px;
+  }
+
+  .keycap-ctrl {
+    min-width: 66px;
+  }
+
+  .keycap-k {
+    min-width: 50px;
+  }
+
+  .tv-app-window {
+    border-radius: 6px;
+  }
+}
+
+/* Phone: taller photos (room starts 304px higher, sofa runs 204px lower than the 756px originals) */
+@media (max-width: 820px) and (orientation: portrait) {
+  html.js-motion .room-photo { top: -40.2116%; bottom: auto; height: 179.8942%; max-width: none; }
+  html.js-motion .sofa-photo { bottom: auto; height: 126.9841%; max-width: none; }
+  html.js-motion .tv-hero-ui { left: calc(50% - 50vw); right: auto; width: 100vw; }
+}

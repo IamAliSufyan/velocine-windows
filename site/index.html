@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; object-src 'none'; base-uri 'self';">
+  <title>Velocine for Windows: a free app for your Stremio account</title>
+  <meta name="description" content="Free Windows app for your Stremio account. Skips the intro, plays the next episode and downloads shows.">
+  <meta name="theme-color" content="#09080d">
+  <meta property="og:title" content="Velocine for Windows: a free app for your Stremio account">
+  <meta property="og:description" content="Free Windows app for your Stremio account. Skips the intro, plays the next episode and downloads shows.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://iamalisufyan.github.io/velocine-windows/">
+  <meta property="og:image" content="https://iamalisufyan.github.io/velocine-windows/media/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://iamalisufyan.github.io/velocine-windows/">
+  <link rel="icon" type="image/png" href="media/icon-96.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="room.css">
+  <link rel="stylesheet" href="sections.css">
+</head>
+<body>
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><path d="m17 2-5 5-5-5"/><rect width="20" height="15" x="2" y="7" rx="2"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-file-play" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M15.033 13.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56v-4.704a.645.645 0 0 1 .967-.56z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-gamepad-2" viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  </svg>
+
+  <header class="nav-wrap" id="navWrap">
+    <nav class="nav-pill" aria-label="Primary">
+      <a class="nav-brand" href="#top">
+        <img class="nav-logo" src="media/icon-96.png" width="24" height="24" alt="" decoding="async">
+        <span class="nav-wordmark">Velocine</span>
+      </a>
+      <span class="nav-clock" id="navClock" aria-hidden="true">9:41 pm</span>
+      <ul class="nav-links">
+        <li><a class="nav-link" href="#downloads">Downloads</a></li>
+        <li><a class="nav-link" href="#search">Features</a></li>
+        <li><a class="nav-link" href="#compare">Compare</a></li>
+        <li><a class="nav-link" href="#questions">Questions</a></li>
+      </ul>
+      <a class="nav-download" href="https://github.com/IamAliSufyan/velocine-windows/releases/latest/download/Velocine-Windows-Installer.exe" rel="noopener noreferrer">Download</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 0. HERO (living room) -->
+    <div class="cinema-runway" id="top">
+      <div class="cinema-stage" id="cinemaStage">
+        <div class="room-backdrop" aria-hidden="true">
+          <div class="room-camera" id="roomCamera">
+            <picture><source media="(max-width: 820px) and (orientation: portrait)" srcset="room-tall-lit-sharp.webp"><img class="room-photo room-sharp" id="roomSharp" src="room-lit-sharp.webp" width="1344" height="756" alt="" decoding="async" fetchpriority="high"></picture>
+            <picture><source media="(max-width: 820px) and (orientation: portrait)" srcset="room-tall-open-blur.webp"><img class="room-photo room-blur" id="roomBlur" src="room-open-blur.webp" width="1344" height="756" alt="" decoding="async" fetchpriority="high"></picture>
+          </div>
+          <div class="lamp-edge-glow" id="lampEdgeGlow"></div>
+          <div class="cinema-vignette" id="cinemaVignette"></div>
+        </div>
+
+        <div class="tv-screen" id="tvScreen">
+          <div class="tv-glass">
+            <div class="tv-glass-wake" id="tvGlassWake" aria-hidden="true"></div>
+
+            <section class="tv-hero-ui" id="heroContent" aria-labelledby="hero-heading">
+              <p class="hero-kicker reveal-item">Free Windows app for your Stremio account</p>
+              <h1 class="hero-title" id="hero-heading">
+                <span class="h1-line reveal-item"><span class="h1-play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></span><span class="sr-only">Play </span>just one</span>
+                <span class="h1-line reveal-item">more episode.<svg class="wink" viewBox="0 0 64 64" aria-hidden="true"><defs><radialGradient id="winkFace" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#ffe98a"/><stop offset=".6" stop-color="#ffc93c"/><stop offset="1" stop-color="#f59a1b"/></radialGradient></defs><g class="wink-head"><circle cx="32" cy="32" r="29" fill="url(#winkFace)"/><ellipse cx="13.5" cy="38" rx="5" ry="3.4" fill="#ff7a59" opacity=".38"/><ellipse cx="50.5" cy="38" rx="5" ry="3.4" fill="#ff7a59" opacity=".38"/><ellipse cx="21.5" cy="26" rx="4" ry="5.6" fill="#4a2a12"/><ellipse class="wink-open" cx="42.5" cy="26" rx="4" ry="5.6" fill="#4a2a12"/><path class="wink-shut" d="M35.5 27.5q7-6.5 14 0" fill="none" stroke="#4a2a12" stroke-width="3.6" stroke-linecap="round"/><path class="wink-smile" d="M19 40.5q13.5 13 27-1.5" fill="none" stroke="#4a2a12" stroke-width="3.8" stroke-linecap="round"/></g></svg></span>
+              </h1>
+              <p class="hero-lead reveal-item">Skips the intro, plays the next episode and downloads shows.</p>
+              <div class="hero-cta-wrap reveal-item">
+                <a class="btn-download" href="https://github.com/IamAliSufyan/velocine-windows/releases/latest/download/Velocine-Windows-Installer.exe" rel="noopener noreferrer">
+                  <svg class="win-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="1" y="1" width="6.3" height="6.3" rx="0.6"/>
+                    <rect x="8.7" y="1" width="6.3" height="6.3" rx="0.6"/>
+                    <rect x="1" y="8.7" width="6.3" height="6.3" rx="0.6"/>
+                    <rect x="8.7" y="8.7" width="6.3" height="6.3" rx="0.6"/>
+                  </svg>
+                  <span>Download for Windows</span>
+                </a>
+              </div>
+              <p class="hero-facts reveal-item"><span class="fact-item">Windows 10 or 11</span><span class="fact-dot" aria-hidden="true">&middot;</span><span class="fact-item">34 MB</span><span class="fact-dot fact-dot-break" aria-hidden="true">&middot;</span><span class="fact-item fact-item-break">Free and open source</span></p>
+            </section>
+
+            <div class="tv-library-layer" id="tvLibrary">
+              <div class="tv-player">
+                <img class="tv-film" src="media/scene.webp" width="1920" height="1080" alt="" decoding="async">
+                <div class="tv-hud" id="appSearch">
+              <span class="hud-skip"><span>Skip intro</span><kbd>Enter</kbd></span>
+                  <div class="hud-upnext">
+                    <span class="hud-upnext-head"><span>Up next</span><span>Starts in <b data-countdown>10</b> s</span></span>
+                    <strong>S1 E4 &middot; The Long Fog</strong>
+                    <span class="hud-upnext-actions"><span class="app-btn primary"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play now</span><span class="app-btn">Not now</span></span>
+                  </div>
+                  <span class="hud-bar"><i></i></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="tv-glass-reflection" id="tvReflection" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <section class="section2-copy" id="searchSection" aria-labelledby="search-heading">
+          <h2 class="s2-title" id="search-heading">Skip the intro. Get straight to the story.</h2>
+          <p class="s2-text" id="s2Text">One press and the intro is gone. The next episode starts by itself, so you can stay under the blanket.</p>
+        </section>
+
+        <div class="sideboard-keycaps" id="sideboardKeycaps">
+          <button type="button" class="keycap-group" id="keycapTrigger" aria-pressed="false" aria-label="Press Enter to skip the intro">
+            <span class="keycap keycap-enter" id="keyK"><span class="keycap-body"><span class="keycap-dish">Enter</span></span></span>
+          </button>
+        </div>
+
+        <div class="sofa-layer" aria-hidden="true">
+          <div class="sofa-camera" id="sofaCamera">
+            <picture><source media="(max-width: 820px) and (orientation: portrait)" srcset="sofa-tall-lit-sharp.webp"><img class="sofa-photo sofa-sharp" id="sofaSharp" src="sofa-lit-sharp.webp" width="1344" height="756" alt="" decoding="async" fetchpriority="high"></picture>
+            <picture><source media="(max-width: 820px) and (orientation: portrait)" srcset="sofa-tall-open-blur.webp"><img class="sofa-photo sofa-blur" id="sofaBlur" src="sofa-open-blur.webp" width="1344" height="756" alt="" decoding="async" fetchpriority="high"></picture>
+          </div>
+        </div>
+
+        <div class="film-grain" aria-hidden="true"></div>
+      </div>
+    </div>
+
+    <!-- 1. DOWNLOADS (bright warm cream paper) -->
+    <section class="downloads" id="downloads" aria-labelledby="dl-heading">
+      <div class="dl-runway" id="dlRunway">
+        <div class="dl-stage" id="dlStage" data-step="3">
+          <div class="dl-left">
+            <h2 class="sec-h2" id="dl-heading">Download your shows. Watch them without internet.</h2>
+            <p class="sec-lead">Save an episode or a whole season while your internet is good. Watch it tonight, next week, or where there’s no signal.</p>
+
+            <ol class="dl-steps" id="dlSteps">
+              <li class="dl-step is-current" data-step="1">
+                <h3><button type="button" class="dl-step-btn" data-jump-step="1" aria-current="step">Save a whole season with one click</button></h3>
+                <p class="dl-step-desc">No more clicking every episode one by one.</p>
+              </li>
+              <li class="dl-step" data-step="2">
+                <h3><button type="button" class="dl-step-btn" data-jump-step="2">Internet dropped? Don’t start again.</button></h3>
+                <p class="dl-step-desc">Velocine tries again by itself and continues where it stopped, if the source allows it.</p>
+              </li>
+              <li class="dl-step" data-step="3">
+                <h3><button type="button" class="dl-step-btn" data-jump-step="3">No internet? Just press play.</button></h3>
+                <p class="dl-step-desc">No loading circle in the middle of the best scene.</p>
+              </li>
+            </ol>
+          </div>
+
+          <div class="dl-right">
+            <div class="dl-window" id="dlWindow">
+              <div class="dl-season">
+                <span class="dl-art" aria-hidden="true"><img src="media/scene.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async"></span>
+                <span class="dl-season-text">
+                  <strong>The Lantern Keeper</strong>
+                  <span>Season 1 &middot; 6 episodes</span>
+                </span>
+                <button type="button" class="dl-season-btn" id="dlSeasonBtn">
+                  <svg class="i" aria-hidden="true"><use href="#i-download"/></svg>
+                  <span class="dl-label-default">Download season 1</span>
+                  <span class="dl-label-added">Added 6 downloads</span>
+                </button>
+              </div>
+
+              <div class="dl-panel">
+                <div class="dl-panel-head">
+                  <span class="dl-panel-title">
+                    <strong>Downloads</strong>
+                    <span class="dl-summary" data-summary>6 downloads &middot; 3.0 GB used &middot; 142 GB free</span>
+                  </span>
+                  <span class="dl-net">
+                    <span class="net on"><svg class="i" aria-hidden="true"><use href="#i-wifi"/></svg>Online</span>
+                    <span class="net off"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg>No internet</span>
+                  </span>
+                </div>
+
+                <ul class="dl-rows">
+                  <li class="dl-row is-done" data-row="0" data-size="512">
+                    <span class="dl-num">1</span>
+                    <span class="dl-meta"><strong>S1 E1 &middot; First Light</strong><span class="dl-stats" data-stats>512 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="0"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                  <li class="dl-row is-done" data-row="1" data-size="486">
+                    <span class="dl-num">2</span>
+                    <span class="dl-meta"><strong>S1 E2 &middot; Salt Road</strong><span class="dl-stats" data-stats>486 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="1"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                  <li class="dl-row is-done" data-row="2" data-size="498">
+                    <span class="dl-num">3</span>
+                    <span class="dl-meta"><strong>S1 E3 &middot; North Pier</strong><span class="dl-stats" data-stats>498 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="2"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                  <li class="dl-row is-done" data-row="3" data-size="530">
+                    <span class="dl-num">4</span>
+                    <span class="dl-meta"><strong>S1 E4 &middot; The Long Fog</strong><span class="dl-stats" data-stats>530 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="3"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                  <li class="dl-row is-done" data-row="4" data-size="474">
+                    <span class="dl-num">5</span>
+                    <span class="dl-meta"><strong>S1 E5 &middot; Storm Glass</strong><span class="dl-stats" data-stats>474 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="4"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                  <li class="dl-row is-done" data-row="5" data-size="561">
+                    <span class="dl-num">6</span>
+                    <span class="dl-meta"><strong>S1 E6 &middot; Morning Boat</strong><span class="dl-stats" data-stats>561 MB</span><span class="dl-bar"><i></i></span></span>
+                    <span class="dl-actions">
+                      <button type="button" class="app-btn primary dl-play" data-play-row="5"><svg class="i fill" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+                      <span class="app-btn dl-pause" aria-hidden="true"><svg class="i fill" aria-hidden="true"><use href="#i-pause"/></svg>Pause</span>
+                      <span class="app-btn dl-resume" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Resume</span>
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="dl-player" id="dlPlayer" aria-hidden="true" inert>
+                <div class="dl-player-stage">
+                  <img class="dl-player-img" src="media/scene.webp" width="1920" height="1080" alt="Playing The Lantern Keeper S1 E4 offline" loading="lazy" decoding="async">
+                  <div class="dl-player-top">
+                    <span class="dl-player-title">The Lantern Keeper &middot; S1 E4 &middot; The Long Fog</span>
+                    <span class="dl-player-badge"><svg class="i" aria-hidden="true"><use href="#i-wifi-off"/></svg>No internet</span>
+                    <button type="button" class="dl-player-close" id="dlPlayerClose" aria-label="Close player"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+                  </div>
+                  <div class="dl-player-bottom">
+                    <span class="dl-player-icon" aria-hidden="true"><svg class="i fill"><use href="#i-pause"/></svg></span>
+                    <span class="dl-seek" aria-hidden="true"><i></i></span>
+                    <span class="dl-player-time" data-player-time>14:22 / 48:10</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dl-bottom container">
+        <div class="dl-tiles" id="dlTiles">
+          <article class="dl-tile">
+            <div class="dl-tile-ui">
+              <div class="toast-ui">
+                <img src="media/icon-96.png" width="32" height="32" alt="" loading="lazy" decoding="async">
+                <span><strong>Download finished</strong>The Lantern Keeper S01E04 is ready to watch</span>
+              </div>
+            </div>
+            <h3>It tells you when it’s ready</h3>
+            <p>Windows shows a message the moment an episode is saved.</p>
+          </article>
+
+          <article class="dl-tile">
+            <div class="dl-tile-ui">
+              <div class="space-ui">
+                <span class="space-bar" aria-hidden="true"><i></i></span>
+                <p>Not enough disk space. Need 4.2 GB, only 3.1 GB available.</p>
+              </div>
+            </div>
+            <h3>It checks your space first</h3>
+            <p>You find out before the download starts, not at the end.</p>
+          </article>
+
+          <article class="dl-tile">
+            <div class="dl-tile-ui">
+              <ul class="tree-ui" aria-label="How the files are saved">
+                <li><svg class="i" aria-hidden="true"><use href="#i-folder-open"/></svg>The Lantern Keeper</li>
+                <li><svg class="i" aria-hidden="true"><use href="#i-folder-open"/></svg>Season 1</li>
+                <li><svg class="i" aria-hidden="true"><use href="#i-file-play"/></svg>The Lantern Keeper S01E01.mp4</li>
+                <li><svg class="i" aria-hidden="true"><use href="#i-file-play"/></svg>The Lantern Keeper S01E02.mp4</li>
+              </ul>
+            </div>
+            <h3>Easy to find later</h3>
+            <p>Every show gets its own folder, sorted by season.</p>
+          </article>
+        </div>
+
+        <div class="dl-footer-note">
+          <p class="dl-free"><strong>Free. No paid plan needed.</strong></p>
+          <p class="dl-fine">Download only what you have the right to download.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. WHEN IT HELPS (train window at night, no id) -->
+    <section class="when-helps" aria-labelledby="when-heading">
+      <div class="container">
+        <div class="train-frame" id="trainWindow">
+          <div class="train-glass">
+            <svg class="train-sky" viewBox="0 0 1200 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <defs>
+                <linearGradient id="nightSky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#0d1e36"/>
+                  <stop offset="48%" stop-color="#1a3b5c"/>
+                  <stop offset="82%" stop-color="#2a557b"/>
+                  <stop offset="100%" stop-color="#35668c"/>
+                </linearGradient>
+                <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#fff6db" stop-opacity="0.62"/>
+                  <stop offset="40%" stop-color="#e5d7b0" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#1a3b5c" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="cloudSoft" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#3a6589" stop-opacity="0.1"/>
+                  <stop offset="50%" stop-color="#608db0" stop-opacity="0.56"/>
+                  <stop offset="100%" stop-color="#3a6589" stop-opacity="0.08"/>
+                </linearGradient>
+                <linearGradient id="cloudLit" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#5d84a6" stop-opacity="0.12"/>
+                  <stop offset="55%" stop-color="#a6bdd1" stop-opacity="0.46"/>
+                  <stop offset="100%" stop-color="#e7dec0" stop-opacity="0.22"/>
+                </linearGradient>
+              </defs>
+              <rect width="1200" height="480" fill="url(#nightSky)"/>
+              <!-- Stars -->
+              <g fill="#f5f6eb">
+                <circle cx="90" cy="46" r="1.4" opacity="0.65"/><circle cx="176" cy="84" r="1.1" opacity="0.5"/>
+                <circle cx="250" cy="36" r="1.6" opacity="0.75"/><circle cx="332" cy="68" r="1.2" opacity="0.55"/>
+                <circle cx="418" cy="42" r="1.8" opacity="0.8"/><circle cx="496" cy="96" r="1.2" opacity="0.5"/>
+                <circle cx="564" cy="54" r="1.5" opacity="0.7"/><circle cx="628" cy="34" r="1.9" opacity="0.88"/>
+                <circle cx="692" cy="78" r="1.3" opacity="0.6"/><circle cx="748" cy="48" r="1.6" opacity="0.82"/>
+                <circle cx="806" cy="112" r="1.2" opacity="0.55"/><circle cx="842" cy="38" r="1.5" opacity="0.75"/>
+                <circle cx="1046" cy="44" r="1.7" opacity="0.85"/><circle cx="1095" cy="88" r="1.3" opacity="0.65"/>
+                <circle cx="1146" cy="56" r="1.8" opacity="0.8"/><circle cx="1168" cy="134" r="1.2" opacity="0.55"/>
+                <circle cx="660" cy="128" r="1.1" opacity="0.45"/><circle cx="520" cy="144" r="1.3" opacity="0.5"/>
+                <circle cx="786" cy="162" r="1.2" opacity="0.48"/><circle cx="1034" cy="142" r="1.4" opacity="0.6"/>
+              </g>
+              <!-- Bright 4-point star accents -->
+              <g fill="#fff8e0" opacity="0.8">
+                <path d="M628 28 L629.4 32.6 L634 34 L629.4 35.4 L628 40 L626.6 35.4 L622 34 L626.6 32.6 Z"/>
+                <path d="M1046 39 L1047.2 42.8 L1051 44 L1047.2 45.2 L1046 49 L1044.8 45.2 L1041 44 L1044.8 42.8 Z"/>
+                <path d="M748 44 L749 47 L752 48 L749 49 L748 52 L747 49 L744 48 L747 47 Z"/>
+              </g>
+              <!-- Moon & glow -->
+              <circle cx="940" cy="96" r="120" fill="url(#moonGlow)"/>
+              <circle cx="940" cy="96" r="30" fill="#fbf2d4"/>
+              <circle cx="932" cy="89" r="6" fill="#ebe0be" opacity="0.5"/>
+              <circle cx="950" cy="105" r="4" fill="#ebe0be" opacity="0.4"/>
+              <!-- Layered flat clouds -->
+              <ellipse cx="260" cy="168" rx="180" ry="15" fill="url(#cloudSoft)"/>
+              <ellipse cx="670" cy="122" rx="195" ry="16" fill="url(#cloudLit)"/>
+              <ellipse cx="870" cy="158" rx="170" ry="13" fill="url(#cloudLit)"/>
+              <ellipse cx="1080" cy="118" rx="140" ry="12" fill="url(#cloudSoft)"/>
+              <!-- Distant moonlit water strip -->
+              <rect x="0" y="330" width="1200" height="150" fill="#1b3c5a"/>
+              <g fill="#fbf2d4" opacity="0.34">
+                <rect x="908" y="344" width="66" height="2.6" rx="1.3"/>
+                <rect x="890" y="354" width="102" height="2.6" rx="1.3"/>
+                <rect x="914" y="365" width="54" height="2.4" rx="1.2"/>
+                <rect x="900" y="376" width="82" height="2.2" rx="1.1"/>
+                <rect x="920" y="388" width="44" height="2" rx="1"/>
+              </g>
+            </svg>
+
+            <!-- Far hill distance (lifted cool slate-blue + moonlight ridge rim) -->
+            <svg class="train-layer train-far" viewBox="0 0 1500 480" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+              <path d="M0 308 Q160 236 340 274 T700 250 T1070 278 T1360 242 L1500 266 L1500 480 L0 480 Z" fill="#2a5275"/>
+              <path d="M0 308 Q160 236 340 274 T700 250 T1070 278 T1360 242 L1500 266" fill="none" stroke="#6f9ec2" stroke-width="2.6" opacity="0.58"/>
+              <path d="M0 342 Q220 286 450 314 T910 290 T1290 318 L1500 298 L1500 480 L0 480 Z" fill="#204261"/>
+              <path d="M0 342 Q220 286 450 314 T910 290 T1290 318 L1500 298" fill="none" stroke="#5381a6" stroke-width="2" opacity="0.45"/>
+            </svg>
+
+            <!-- Mid hill distance (distinct mid-teal + warm village, church & barn) -->
+            <svg class="train-layer train-mid" viewBox="0 0 1500 480" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+              <path d="M0 364 Q200 318 420 344 T830 326 T1210 348 T1500 324 L1500 480 L0 480 Z" fill="#152f49"/>
+              <path d="M0 364 Q200 318 420 344 T830 326 T1210 348 T1500 324" fill="none" stroke="#3d698f" stroke-width="1.8" opacity="0.42"/>
+              <!-- Village cluster 1 (lower left, well below heading) -->
+              <g transform="translate(155 316)">
+                <polygon points="0,20 22,3 44,20" fill="#1e3c59"/>
+                <rect x="4" y="20" width="36" height="28" fill="#132940"/>
+                <rect x="10" y="27" width="8" height="9" rx="1" fill="#ffdc8a"/>
+                <rect x="25" y="27" width="8" height="9" rx="1" fill="#ffc966"/>
+              </g>
+              <g transform="translate(212 326)">
+                <polygon points="0,16 17,3 34,16" fill="#1e3c59"/>
+                <rect x="3" y="16" width="28" height="22" fill="#132940"/>
+                <rect x="12" y="22" width="9" height="8" rx="1" fill="#ffe194"/>
+              </g>
+              <!-- Barn and silo -->
+              <g transform="translate(362 308)">
+                <rect x="52" y="10" width="14" height="38" rx="3" fill="#18334d"/>
+                <path d="M52 12 Q59 2 66 12 Z" fill="#214262"/>
+                <polygon points="0,22 10,8 26,2 42,8 52,22" fill="#224261"/>
+                <rect x="4" y="22" width="44" height="28" fill="#142b42"/>
+                <rect x="21" y="11" width="10" height="8" rx="1" fill="#ffd882"/>
+                <rect x="11" y="29" width="10" height="11" rx="1" fill="#ffca69"/>
+                <rect x="31" y="29" width="10" height="11" rx="1" fill="#ffd882"/>
+              </g>
+              <!-- Central village houses -->
+              <g transform="translate(538 310)">
+                <rect x="35" y="4" width="5" height="14" fill="#1d3b58"/>
+                <polygon points="0,20 24,3 48,20" fill="#1f3e5c"/>
+                <rect x="4" y="20" width="40" height="28" fill="#132940"/>
+                <rect x="11" y="28" width="8" height="10" rx="1" fill="#ffdc8a"/>
+                <rect x="24" y="28" width="8" height="10" rx="1" fill="#ffdc8a"/>
+                <rect x="36" y="28" width="5" height="10" rx="1" fill="#f5b962"/>
+              </g>
+              <g transform="translate(602 320)">
+                <polygon points="0,16 18,3 36,16" fill="#1d3a57"/>
+                <rect x="3" y="16" width="30" height="24" fill="#132940"/>
+                <rect x="8" y="22" width="7" height="8" rx="1" fill="#ffd882"/>
+                <rect x="21" y="22" width="7" height="8" rx="1" fill="#ffbe5c"/>
+              </g>
+              <!-- Church with spire -->
+              <g transform="translate(736 258)">
+                <polygon points="18,0 26,38 10,38" fill="#1f3e5c"/>
+                <rect x="11" y="38" width="14" height="28" fill="#16304a"/>
+                <rect x="15" y="45" width="6" height="10" rx="3" fill="#ffe29c"/>
+                <polygon points="24,52 52,38 78,52" fill="#1d3b58"/>
+                <rect x="25" y="52" width="50" height="32" fill="#132940"/>
+                <rect x="33" y="60" width="7" height="12" rx="3.5" fill="#ffd882"/>
+                <rect x="46" y="60" width="7" height="12" rx="3.5" fill="#ffd882"/>
+                <rect x="59" y="60" width="7" height="12" rx="3.5" fill="#ffca69"/>
+              </g>
+              <!-- Right hillside houses -->
+              <g transform="translate(868 312)">
+                <polygon points="0,18 20,3 40,18" fill="#1e3c59"/>
+                <rect x="4" y="18" width="32" height="24" fill="#132940"/>
+                <rect x="9" y="24" width="8" height="8" rx="1" fill="#ffd98a"/>
+                <rect x="22" y="24" width="8" height="8" rx="1" fill="#ffd98a"/>
+              </g>
+              <g transform="translate(1038 318)">
+                <polygon points="0,20 23,3 46,20" fill="#1e3c59"/>
+                <rect x="4" y="20" width="38" height="26" fill="#132940"/>
+                <rect x="10" y="27" width="8" height="9" rx="1" fill="#ffe194"/>
+                <rect x="26" y="27" width="8" height="9" rx="1" fill="#ffc966"/>
+              </g>
+              <g transform="translate(1245 304)">
+                <polygon points="0,22 25,4 50,22" fill="#1e3c59"/>
+                <rect x="4" y="22" width="42" height="28" fill="#132940"/>
+                <rect x="11" y="30" width="9" height="10" rx="1" fill="#ffdc8a"/>
+                <rect x="28" y="30" width="9" height="10" rx="1" fill="#ffdc8a"/>
+              </g>
+            </svg>
+
+            <!-- Near foreground distance (deep indigo silhouette, kept low so text stays clear) -->
+            <svg class="train-layer train-near" viewBox="0 0 1500 480" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+              <path d="M0 418 Q240 390 480 410 T1010 398 T1500 412 L1500 480 L0 480 Z" fill="#091524"/>
+              <g fill="#091524">
+                <polygon points="96,422 114,344 132,422"/>
+                <polygon points="126,424 140,368 154,424"/>
+                <polygon points="440,420 456,356 472,420"/>
+                <polygon points="468,422 482,374 496,422"/>
+                <polygon points="790,418 808,342 826,418"/>
+                <polygon points="824,420 838,366 852,420"/>
+                <polygon points="1180,416 1198,340 1216,416"/>
+                <polygon points="1352,418 1372,338 1392,418"/>
+              </g>
+            </svg>
+
+            <!-- Clean rain-free glass reflections -->
+            <div class="train-glass-glare" aria-hidden="true"></div>
+
+            <!-- Subtle reflection of the bright laptop screen in the glass -->
+            <div class="train-reflection" aria-hidden="true">
+              <img src="media/scene.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async">
+            </div>
+
+            <div class="train-heading-wrap">
+              <h2 class="sec-h2" id="when-heading"><span class="when-h2-line">Download now,</span> <span class="when-h2-line">watch whenever you want</span></h2>
+            </div>
+          </div>
+
+          <!-- Train window sill with recognisable open laptop -->
+          <div class="train-sill" aria-hidden="true">
+            <div class="train-laptop">
+              <div class="train-laptop-halo"></div>
+              <div class="train-laptop-lid">
+                <img src="media/scene.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async">
+              </div>
+              <div class="train-laptop-base">
+                <span class="train-laptop-keys"></span>
+                <span class="train-laptop-pad"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="when-cols">
+          <div class="when-col">
+            <h3>Slow internet in the evening?</h3>
+            <p>Download in the afternoon and watch at night without waiting.</p>
+          </div>
+          <div class="when-col">
+            <h3>Going on a trip?</h3>
+            <p>Take a whole season with you.</p>
+          </div>
+          <div class="when-col">
+            <h3>Kids want the same film again?</h3>
+            <p>Download it once and play it as many times as they ask.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SEARCH (warm wooden desk seen from above) -->
+    <section class="search" id="search" aria-labelledby="find-heading">
+      <svg class="poster-wall" aria-hidden="true" focusable="false">
+        <pattern id="posterWall" width="912" height="654" patternUnits="userSpaceOnUse" patternTransform="rotate(-6)">
+          <rect x="10" y="10" width="132" height="198" rx="10" fill="#b9a9f6"/><circle cx="76" cy="84" r="30" fill="#fff" opacity=".3"/><path d="M30 184h70" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="162" y="10" width="132" height="198" rx="10" fill="#cdb8ee"/><path d="M162 160l44-58 34 36 26-22 28 30v42a10 10 0 0 1-10 10h-112a10 10 0 0 1-10-10z" fill="#fff" opacity=".26"/><path d="M182 184h54" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="314" y="10" width="132" height="198" rx="10" fill="#bfaff0"/><path d="M334 50h92M334 72h60" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity=".32"/><rect x="466" y="10" width="132" height="198" rx="10" fill="#d6ccfc"/><path d="M502 130a30 30 0 0 1 60 0z" fill="#fff" opacity=".3"/><path d="M486 184h82" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="618" y="10" width="132" height="198" rx="10" fill="#a996ef"/><circle cx="684" cy="84" r="30" fill="#fff" opacity=".3"/><path d="M638 184h70" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="770" y="10" width="132" height="198" rx="10" fill="#c9bcfa"/><path d="M770 160l44-58 34 36 26-22 28 30v42a10 10 0 0 1-10 10h-112a10 10 0 0 1-10-10z" fill="#fff" opacity=".26"/><path d="M790 184h54" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="10" y="228" width="132" height="198" rx="10" fill="#a996ef"/><path d="M30 268h92M30 290h60" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity=".32"/><rect x="162" y="228" width="132" height="198" rx="10" fill="#c9bcfa"/><path d="M198 348a30 30 0 0 1 60 0z" fill="#fff" opacity=".3"/><path d="M182 402h82" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="314" y="228" width="132" height="198" rx="10" fill="#b9a9f6"/><circle cx="380" cy="302" r="30" fill="#fff" opacity=".3"/><path d="M334 402h70" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="466" y="228" width="132" height="198" rx="10" fill="#cdb8ee"/><path d="M466 378l44-58 34 36 26-22 28 30v42a10 10 0 0 1-10 10h-112a10 10 0 0 1-10-10z" fill="#fff" opacity=".26"/><path d="M486 402h54" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="618" y="228" width="132" height="198" rx="10" fill="#bfaff0"/><path d="M638 268h92M638 290h60" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity=".32"/><rect x="770" y="228" width="132" height="198" rx="10" fill="#d6ccfc"/><path d="M806 348a30 30 0 0 1 60 0z" fill="#fff" opacity=".3"/><path d="M790 402h82" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="10" y="446" width="132" height="198" rx="10" fill="#bfaff0"/><circle cx="76" cy="520" r="30" fill="#fff" opacity=".3"/><path d="M30 620h70" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="162" y="446" width="132" height="198" rx="10" fill="#d6ccfc"/><path d="M162 596l44-58 34 36 26-22 28 30v42a10 10 0 0 1-10 10h-112a10 10 0 0 1-10-10z" fill="#fff" opacity=".26"/><path d="M182 620h54" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="314" y="446" width="132" height="198" rx="10" fill="#a996ef"/><path d="M334 486h92M334 508h60" stroke="#fff" stroke-width="10" stroke-linecap="round" opacity=".32"/><rect x="466" y="446" width="132" height="198" rx="10" fill="#c9bcfa"/><path d="M502 566a30 30 0 0 1 60 0z" fill="#fff" opacity=".3"/><path d="M486 620h82" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="618" y="446" width="132" height="198" rx="10" fill="#b9a9f6"/><circle cx="684" cy="520" r="30" fill="#fff" opacity=".3"/><path d="M638 620h70" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/><rect x="770" y="446" width="132" height="198" rx="10" fill="#cdb8ee"/><path d="M770 596l44-58 34 36 26-22 28 30v42a10 10 0 0 1-10 10h-112a10 10 0 0 1-10-10z" fill="#fff" opacity=".26"/><path d="M790 620h54" stroke="#fff" stroke-width="8" stroke-linecap="round" opacity=".4"/>
+        </pattern>
+        <rect width="100%" height="100%" fill="url(#posterWall)"/>
+      </svg>
+
+      <div class="container search-inner">
+        <div class="search-copy">
+          <h2 class="sec-h2" id="find-heading">Find your show in seconds</h2>
+          <p class="sec-lead">Type a name and it’s there. Less searching, more watching.</p>
+        </div>
+
+        <div class="search-stage">
+          <div class="palette is-open is-hit" id="palette">
+            <div class="palette-ask">
+              <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+              <span class="palette-typed" data-typed>general</span>
+              <span class="caret" aria-hidden="true"></span>
+            </div>
+            <p class="palette-label">Your library</p>
+            <div class="palette-hit">
+              <img src="media/poster-general.webp" width="240" height="356" alt="" loading="lazy" decoding="async">
+              <span><strong>The General</strong>1926 &middot; Movie</span>
+              <kbd>Enter</kbd>
+            </div>
+          </div>
+
+          <div class="search-keys-row">
+            <button type="button" class="keycap-group search-keys" id="findKeys" aria-label="Ctrl + K, play the search again">
+              <span class="keycap keycap-ctrl"><span class="keycap-body"><span class="keycap-dish">Ctrl</span></span></span>
+              <span class="keycap-plus" aria-hidden="true">+</span>
+              <span class="keycap keycap-k"><span class="keycap-body"><span class="keycap-dish">K</span></span></span>
+            </button>
+            <p class="search-hint">Press Ctrl and K</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SUBTITLES (full-bleed sunset scene) -->
+    <section class="subs" id="subtitles" aria-labelledby="subs-heading">
+      <img class="subs-film" src="media/scene.webp" width="1920" height="1080" alt="" decoding="async" loading="lazy">
+      <div class="subs-scrim" aria-hidden="true"></div>
+
+      <div class="container subs-inner">
+        <div class="subs-copy">
+          <h2 class="sec-h2" id="subs-heading">Subtitles you can actually read</h2>
+          <p class="sec-lead">Make them bigger, move them up, or fix them when they come too early or too late.</p>
+        </div>
+
+        <div class="subs-panel" aria-label="Subtitle controls">
+          <p class="subs-panel-title">Try it</p>
+          <label class="ctl">
+            <span>Size <output data-out="size">100%</output></span>
+            <input type="range" id="subSize" min="60" max="150" value="100">
+          </label>
+          <label class="ctl">
+            <span>Height <output data-out="height">0</output></span>
+            <input type="range" id="subHeight" min="0" max="100" value="0">
+          </label>
+          <label class="switch">
+            <span>Background box</span>
+            <input type="checkbox" id="subBox">
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="switch">
+            <span>Second language</span>
+            <input type="checkbox" id="subDual">
+            <i aria-hidden="true"></i>
+          </label>
+        </div>
+
+        <div class="subs-live-wrap">
+          <div class="subs-live" id="subsLive" aria-live="polite">
+            <p class="subs-primary"><span>The light has to stay on tonight.</span></p>
+            <p class="subs-secondary" aria-hidden="true"><span>La luz tiene que seguir encendida esta noche.</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. NIGHT MODE (moonlit bedroom) -->
+    <section class="sound is-night" id="sound" aria-labelledby="sound-heading">
+      <svg class="bedroom-bg" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="bedWall" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#0b152a"/>
+            <stop offset="52%" stop-color="#081020"/>
+            <stop offset="100%" stop-color="#060a14"/>
+          </linearGradient>
+          <linearGradient id="bedSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#0c1c38"/>
+            <stop offset="65%" stop-color="#18355d"/>
+            <stop offset="100%" stop-color="#224773"/>
+          </linearGradient>
+          <radialGradient id="bedMoonHalo" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#e8f1ff" stop-opacity="0.52"/>
+            <stop offset="45%" stop-color="#9ec0f5" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#18355d" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="moonShaft" x1="0.12" y1="0.08" x2="0.72" y2="0.96">
+            <stop offset="0%" stop-color="#b8d4ff" stop-opacity="0.22"/>
+            <stop offset="45%" stop-color="#9bbef7" stop-opacity="0.11"/>
+            <stop offset="100%" stop-color="#7ca4eb" stop-opacity="0"/>
+          </linearGradient>
+          <linearGradient id="floorGlow" x1="0" y1="0" x2="1" y2="0.4">
+            <stop offset="0%" stop-color="#9cc0ff" stop-opacity="0.16"/>
+            <stop offset="100%" stop-color="#7ea4e8" stop-opacity="0.02"/>
+          </linearGradient>
+          <linearGradient id="curtainL" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#0c172b"/>
+            <stop offset="72%" stop-color="#152645"/>
+            <stop offset="100%" stop-color="#274370"/>
+          </linearGradient>
+          <linearGradient id="curtainR" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#25406b"/>
+            <stop offset="30%" stop-color="#142442"/>
+            <stop offset="100%" stop-color="#0b1426"/>
+          </linearGradient>
+        </defs>
+        <!-- Bedroom wall & floor -->
+        <rect width="1440" height="648" fill="url(#bedWall)"/>
+        <rect x="0" y="648" width="1440" height="172" fill="#060b16"/>
+        <rect x="0" y="642" width="1440" height="8" fill="#12213b"/>
+
+        <!-- Tall bedroom window tucked far left -->
+        <g>
+          <rect x="14" y="64" width="172" height="404" rx="4" fill="#13233d"/>
+          <rect x="24" y="74" width="152" height="384" fill="url(#bedSky)"/>
+          <!-- Moon tucked high inside the window, well left of the heading -->
+          <circle cx="86" cy="134" r="54" fill="url(#bedMoonHalo)"/>
+          <circle cx="86" cy="134" r="20" fill="#edf4ff"/>
+          <circle cx="94" cy="127" r="16" fill="#12284a" opacity="0.22"/>
+          <g fill="#eef4ff">
+            <circle cx="46" cy="96" r="1.4" opacity="0.8"/>
+            <circle cx="140" cy="102" r="1.3" opacity="0.72"/>
+            <circle cx="54" cy="186" r="1.5" opacity="0.7"/>
+            <circle cx="136" cy="168" r="1.2" opacity="0.65"/>
+            <circle cx="118" cy="214" r="1.3" opacity="0.58"/>
+            <circle cx="52" cy="264" r="1.2" opacity="0.5"/>
+          </g>
+          <!-- Distant silhouette roofline outside window -->
+          <path d="M24 422 Q72 400 120 414 T176 404 L176 458 L24 458 Z" fill="#0d1d34"/>
+          <!-- Window panes / muntins -->
+          <rect x="97" y="74" width="6" height="384" fill="#142540"/>
+          <rect x="24" y="202" width="152" height="6" fill="#142540"/>
+          <rect x="24" y="330" width="152" height="6" fill="#142540"/>
+          <!-- Window sill -->
+          <rect x="6" y="464" width="190" height="14" rx="3" fill="#1d3254"/>
+          <rect x="6" y="464" width="190" height="3" fill="#3a5985" opacity="0.45"/>
+        </g>
+
+        <!-- Curtain rod & soft draped curtains -->
+        <rect x="0" y="44" width="214" height="7" rx="3.5" fill="#1e3152"/>
+        <circle cx="214" cy="47.5" r="6" fill="#2a436c"/>
+        <path d="M0 51 L48 51 C44 168 38 268 30 364 C38 450 44 544 48 642 L0 642 Z" fill="url(#curtainL)"/>
+        <path d="M22 51 C18 220 16 420 18 642" fill="none" stroke="#1e355b" stroke-width="3" opacity="0.45"/>
+        <path d="M150 51 L206 51 C208 220 210 436 212 642 L154 642 C162 544 168 452 174 364 C164 268 156 168 150 51 Z" fill="url(#curtainR)"/>
+        <path d="M172 51 C176 220 180 420 178 642" fill="none" stroke="#1f375e" stroke-width="3" opacity="0.45"/>
+        <path d="M192 51 C194 220 196 420 198 642" fill="none" stroke="#081020" stroke-width="4" opacity="0.5"/>
+
+        <!-- Diagonal pale moonlight falling low across floor and foot of bed (clear of heading) -->
+        <polygon points="34,202 152,226 700,820 168,820" fill="url(#moonShaft)"/>
+        <polygon points="184,654 494,654 624,798 286,798" fill="url(#floorGlow)"/>
+
+        <!-- Bed silhouette on the right with pale moonlight rim -->
+        <g>
+          <!-- Bedside table & unlit lamp -->
+          <rect x="1328" y="608" width="94" height="106" rx="4" fill="#0b1426"/>
+          <rect x="1324" y="604" width="102" height="8" rx="2" fill="#162642"/>
+          <rect x="1368" y="566" width="10" height="38" fill="#14233d"/>
+          <polygon points="1348,568 1358,526 1388,526 1398,568" fill="#182a4a"/>
+
+          <!-- Headboard -->
+          <rect x="1220" y="486" width="84" height="242" rx="10" fill="#0d182e"/>
+          <rect x="1220" y="486" width="10" height="242" rx="4" fill="#1f3458" opacity="0.55"/>
+
+          <!-- Pillows -->
+          <path d="M1118 594 Q1166 558 1222 574 L1222 622 L1110 622 Z" fill="#172948"/>
+          <path d="M1118 594 Q1166 558 1222 574" fill="none" stroke="#426499" stroke-width="2.4" opacity="0.55"/>
+
+          <!-- Mattress & soft blanket mound catching moonlight -->
+          <path d="M744 620 Q856 566 992 586 Q1074 596 1152 604 L1224 612 L1224 682 L736 682 Z" fill="#0f1c34"/>
+          <path d="M744 620 Q856 566 992 586 Q1068 596 1134 602" fill="none" stroke="#5378b0" stroke-width="3" opacity="0.48"/>
+          <path d="M748 632 Q870 584 1018 612 L1068 682 L736 682 Z" fill="#162847" opacity="0.52"/>
+
+          <!-- Bed frame & legs -->
+          <rect x="726" y="676" width="510" height="34" rx="6" fill="#091121"/>
+          <rect x="726" y="676" width="510" height="3" fill="#233a61" opacity="0.45"/>
+          <rect x="748" y="710" width="14" height="34" rx="2" fill="#080e1c"/>
+          <rect x="1202" y="710" width="14" height="34" rx="2" fill="#080e1c"/>
+        </g>
+      </svg>
+
+      <div class="container sound-copy">
+        <h2 class="sec-h2" id="sound-heading">Watch at night without waking anyone</h2>
+        <p class="sec-lead">Quiet voices get louder and loud explosions get softer.</p>
+      </div>
+
+      <div class="wave" id="soundWave" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+
+      <div class="container sound-control-wrap">
+        <div class="sound-control">
+          <label class="switch switch-lg">
+            <span>Night mode</span>
+            <input type="checkbox" id="nightMode" checked>
+            <i aria-hidden="true"></i>
+          </label>
+          <p class="sound-state" aria-live="polite" data-sound-state>Even and calm</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. TV (living-room lamp light: warm plum to amber) -->
+    <section class="bigtv" id="tv" aria-labelledby="tv-heading">
+      <div class="container bigtv-grid">
+        <div class="bigtv-scene" id="castScene" data-on="tv">
+          <div class="tv-unit">
+            <div class="tv-lamp" aria-hidden="true">
+              <span class="tv-lamp-glow"></span>
+              <span class="tv-lamp-shade"></span>
+              <span class="tv-lamp-stem"></span>
+              <span class="tv-lamp-foot"></span>
+            </div>
+            <div class="set">
+              <div class="set-glass"></div>
+              <span class="set-legs" aria-hidden="true"></span>
+            </div>
+            <div class="sideboard" aria-hidden="true">
+              <span class="sideboard-top"></span>
+              <span class="sideboard-body"><i></i><i></i><i></i></span>
+              <span class="sideboard-legs"></span>
+            </div>
+          </div>
+
+          <div class="tv-front-row">
+            <div class="laptop">
+              <div class="laptop-lid">
+                <div class="laptop-glass">
+                  <img class="laptop-still" src="media/scene.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async">
+                </div>
+              </div>
+              <div class="laptop-deck" aria-hidden="true">
+                <span class="laptop-deck-notch"></span>
+              </div>
+            </div>
+
+            <div class="cast-panel" role="group" aria-label="Cast to a TV">
+              <strong>Cast to a TV</strong>
+              <button type="button" data-cast="pc" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg>This computer<svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg></button>
+              <button type="button" data-cast="tv" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-tv"/></svg>Living Room TV<svg class="i tick" aria-hidden="true"><use href="#i-check"/></svg></button>
+            </div>
+          </div>
+
+          <div class="cast-film"><img src="media/scene.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async"></div>
+        </div>
+
+        <div class="bigtv-copy">
+          <h2 class="sec-h2" id="tv-heading">Watch it on your big TV</h2>
+          <p class="sec-lead">Send it from your PC to your Chromecast or smart TV, and sit back together.</p>
+          <p class="bigtv-pad">
+            <svg class="i" aria-hidden="true"><use href="#i-gamepad-2"/></svg>
+            <span>PC already connected to the TV? Press F11 for Big Screen. It works with a gamepad.</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. CALENDAR AND PROFILES (warm beige) -->
+    <section class="home" id="home" aria-label="Calendar and profiles">
+      <div class="container home-grid">
+        <div class="cal">
+          <h2 class="sec-h2">Never miss a new episode</h2>
+          <p class="sec-lead">See what’s coming this week, and get a reminder on the day.</p>
+          <div class="cal-board">
+            <div class="cal-app">
+              <p class="cal-title">This week</p>
+              <ul class="wk">
+                <li class="wk-card"><img src="media/scene.webp" width="640" height="360" alt="" loading="lazy" decoding="async"><span class="wk-when today">Today</span><span class="wk-text"><strong>The Lantern Keeper</strong><span>S2 E1 &middot; The First Frost</span></span></li>
+                <li class="wk-card"><img src="media/harbour.webp" width="640" height="360" alt="" loading="lazy" decoding="async"><span class="wk-when">Friday</span><span class="wk-text"><strong>Harbour Nights</strong><span>S3 E5 &middot; Low Tide</span></span></li>
+                <li class="wk-card"><img src="media/cartographer.webp" width="640" height="360" alt="" loading="lazy" decoding="async"><span class="wk-when">Sunday</span><span class="wk-text"><strong>The Map Room</strong><span>S1 E8 &middot; True North</span></span></li>
+              </ul>
+              <p class="cal-title">December 2026</p>
+              <div class="mwrap">
+              <div class="mweek" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+              <ol class="mgrid">
+                <li class="mday past"><span class="mnum">14</span></li>
+                <li class="mday past"><span class="mnum">15</span></li>
+                <li class="mday today"><span class="mnum">16</span><span class="mentry"><strong>The Lantern Keeper</strong><span>S2 E1</span></span></li>
+                <li class="mday"><span class="mnum">17</span></li>
+                <li class="mday"><span class="mnum">18</span><span class="mentry"><strong>Harbour Nights</strong><span>S3 E5</span></span></li>
+                <li class="mday"><span class="mnum">19</span></li>
+                <li class="mday"><span class="mnum">20</span><span class="mentry"><strong>The Map Room</strong><span>S1 E8</span></span></li>
+                <li class="mday"><span class="mnum">21</span></li>
+                <li class="mday"><span class="mnum">22</span></li>
+                <li class="mday"><span class="mnum">23</span><span class="mentry"><strong>The Lantern Keeper</strong><span>S2 E2</span></span></li>
+                <li class="mday"><span class="mnum">24</span></li>
+                <li class="mday"><span class="mnum">25</span><span class="mentry"><strong>Harbour Nights</strong><span>S3 E6</span></span></li>
+                <li class="mday"><span class="mnum">26</span></li>
+                <li class="mday"><span class="mnum">27</span></li>
+              </ol>
+              </div>
+            </div>
+            <div class="cal-reminder">
+              <img src="media/icon-96.png" width="32" height="32" alt="" loading="lazy" decoding="async">
+              <span><strong>New episode today</strong>The Lantern Keeper &middot; S2 E1 is out now</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="who">
+          <h2 class="sec-h2">Everyone gets their own profile</h2>
+          <p class="sec-lead">Nobody loses your place or fills up your list. Add a PIN to keep yours private.</p>
+          <ul class="people">
+            <li><button type="button" class="person-btn"><span class="av"><img src="media/mum.webp" width="240" height="240" alt="" loading="lazy" decoding="async"><span class="av-badge a1" aria-hidden="true">M</span></span><span>Mum</span></button></li>
+            <li><button type="button" class="person-btn"><span class="av"><img src="media/sam.webp" width="240" height="240" alt="" loading="lazy" decoding="async"><span class="av-badge a2" aria-hidden="true">S</span></span><span>Sam</span></button></li>
+            <li><button type="button" class="person-btn"><span class="av"><img src="media/zoe.webp" width="240" height="240" alt="" loading="lazy" decoding="async"><span class="av-badge a3" aria-hidden="true">Z</span></span><span>Zoe</span></button></li>
+            <li><button type="button" class="person-btn" aria-label="Dad, PIN protected"><span class="av"><img src="media/dad.webp" width="240" height="240" alt="" loading="lazy" decoding="async"><span class="av-badge a4" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span></span><span>Dad</span></button></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. COMPARE (light grey, white table card) -->
+    <section class="compare" id="compare" aria-labelledby="cmp-heading">
+      <div class="container">
+        <div class="compare-copy">
+          <h2 class="sec-h2" id="cmp-heading">Why use Velocine with your Stremio account?</h2>
+          <p class="sec-lead">Same account, same addons. Here is what you get extra.</p>
+        </div>
+
+        <div class="compare-card">
+          <table role="table">
+            <thead>
+              <tr>
+                <th scope="col"><span class="sr-only">Feature</span></th>
+                <th scope="col" class="col-v">
+                  <span class="col-v-head">
+                    <img src="media/icon-96.png" width="24" height="24" alt="" loading="lazy" decoding="async">
+                    <span>Velocine</span>
+                  </span>
+                </th>
+                <th scope="col">Stremio</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Downloads</th>
+                <td class="col-v yes" data-col="Velocine"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>Free, whole seasons too</td>
+                <td class="yes" data-col="Stremio"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>On the paid plan</td>
+              </tr>
+              <tr>
+                <th scope="row">Skip intro, recap and credits</th>
+                <td class="col-v yes" data-col="Velocine"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>With a key, or by itself</td>
+                <td class="no" data-col="Stremio"><span aria-hidden="true">&ndash;</span><span class="sr-only">No. </span></td>
+              </tr>
+              <tr>
+                <th scope="row">Profiles with a PIN</th>
+                <td class="col-v yes" data-col="Velocine"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>Free</td>
+                <td class="yes" data-col="Stremio"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>PIN on the paid plan</td>
+              </tr>
+              <tr>
+                <th scope="row">Episode calendar</th>
+                <td class="col-v yes" data-col="Velocine"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>With Windows alerts</td>
+                <td class="yes" data-col="Stremio"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>Calendar only</td>
+              </tr>
+              <tr>
+                <th scope="row">Cast</th>
+                <td class="col-v yes" data-col="Velocine"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>Chromecast and smart TVs</td>
+                <td class="yes" data-col="Stremio"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>Chromecast</td>
+              </tr>
+              <tr>
+                <th scope="row">Watch together</th>
+                <td class="col-v no" data-col="Velocine"><span aria-hidden="true">&ndash;</span><span class="sr-only">No. </span></td>
+                <td class="yes" data-col="Stremio"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes. </span>On the paid plan, or in VR</td>
+              </tr>
+              <tr>
+                <th scope="row">Where it runs</th>
+                <td class="col-v" data-col="Velocine">Windows</td>
+                <td data-col="Stremio">Windows, Mac, Linux, phones, TVs, web</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="compare-fine">Checked on 15 December 2026 against each project’s own pages. A dash means it isn’t there, or the page doesn’t mention it. <a href="https://github.com/IamAliSufyan/velocine-windows#readme">See the full comparison</a></p>
+      </div>
+    </section>
+
+    <!-- 9. QUESTIONS (plain dark) -->
+    <section class="questions" id="questions" aria-labelledby="q-heading">
+      <div class="container questions-grid">
+        <h2 class="sec-h2" id="q-heading">Questions people ask</h2>
+        <div class="qas">
+          <details open class="qa"><summary>Is it made by Stremio?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>No. Velocine is an unofficial, open source app. It isn’t made by or connected with Stremio.</p></details>
+          <details class="qa"><summary>Do my library and addons come along?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>Yes. Sign in with your Stremio email and password, or scan a QR code with your phone. Your library, your progress and the addons you already use are there.</p></details>
+          <details class="qa"><summary>Does it come with films and shows?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>No. Velocine has no content of its own and no addons that supply any. It shows what your own account and addons provide.</p></details>
+          <details class="qa"><summary>Is my account safe?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>Your sign-in key stays in Windows Credential Manager and goes only to Stremio.</p></details>
+          <details class="qa"><summary>Do I still need Stremio installed?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>For streaming, yes: Velocine starts Stremio’s streaming server in the background, so the Stremio app itself can stay closed. Finished downloads play without it.</p></details>
+          <details class="qa"><summary>What does it cost?<svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary><p>Nothing. The code is open under the MIT License.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10. END (warm living room edge to edge, no box) -->
+    <section class="last" aria-labelledby="last-heading">
+      <div class="last-room" aria-hidden="true">
+        <picture>
+          <source media="(max-width: 680px)" srcset="room-tall-lit-sharp.webp" width="1344" height="1360">
+          <img class="last-wall" src="room-lit-sharp.webp" width="1344" height="756" alt="" loading="lazy" decoding="async">
+        </picture>
+        <picture>
+          <source media="(max-width: 680px)" srcset="sofa-tall-lit-sharp.webp" width="1344" height="960">
+          <img class="last-sofa" src="sofa-lit-sharp.webp" width="1344" height="756" alt="" loading="lazy" decoding="async">
+        </picture>
+      </div>
+      <div class="last-copy">
+        <p class="last-clock"><span data-last-clock>2:58 am</span></p>
+        <h2 class="sec-h2" id="last-heading">Your next episode is waiting.</h2>
+        <p class="sec-lead">Download it free and sign in. Your library is already there.</p>
+        <a class="btn-download" href="https://github.com/IamAliSufyan/velocine-windows/releases/latest/download/Velocine-Windows-Installer.exe" rel="noopener noreferrer">
+          <svg class="win-icon" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <rect x="1" y="1" width="6.3" height="6.3" rx="0.6"/>
+            <rect x="8.7" y="1" width="6.3" height="6.3" rx="0.6"/>
+            <rect x="1" y="8.7" width="6.3" height="6.3" rx="0.6"/>
+            <rect x="8.7" y="8.7" width="6.3" height="6.3" rx="0.6"/>
+          </svg>
+          <span>Download for Windows</span>
+        </a>
+        <p class="hero-facts"><span class="fact-item">Windows 10 or 11</span><span class="fact-dot" aria-hidden="true">&middot;</span><span class="fact-item">34 MB</span><span class="fact-dot fact-dot-break" aria-hidden="true">&middot;</span><span class="fact-item fact-item-break">Free and open source</span></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="footer-note">Unofficial. Not made by or connected with Stremio. Velocine shows what your own Stremio account and addons provide. It has no content of its own. Follow the laws of your country.</p>
+      <p class="footer-links">
+        <a href="https://github.com/IamAliSufyan/velocine-windows">Source code</a>
+        <a href="https://github.com/IamAliSufyan/velocine-windows/releases">All versions</a>
+        <a href="https://github.com/IamAliSufyan/velocine-windows/issues">Report a problem</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="room.js" defer></script>
+  <script src="sections.js" defer></script>
+</body>
+</html>
