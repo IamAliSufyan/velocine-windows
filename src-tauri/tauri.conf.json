@@ -46,7 +46,12 @@
     ],
     "publisher": "Velocine",
     "shortDescription": "A desktop app for Stremio accounts",
-    "licenseFile": "../LICENSE"
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
   },
   "plugins": {
     "updater": {

@@ -1,4 +1,4 @@
-# Proves the updater with two made-up versions: once with the Update button, once by closing the app.
+# Proves the updater with two made-up versions: once with the Update button, once by closing the app, once by opening the installer.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'prove-update.ps1 only runs on GitHub Actions.' }
 
@@ -37,6 +37,7 @@ foreach ($version in '0.0.1', '0.0.2') {
 
 $exe = "$env:LOCALAPPDATA/Velocine/velocine-windows.exe"
 $waiting = "$env:LOCALAPPDATA/io.github.iamalisufyan.velocine.windows/update/Velocine-update.exe"
+$uninstall = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/Velocine'
 $policy = 'HKLM:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
 New-Item $policy -Force | Out-Null
 Set-ItemProperty $policy 'velocine-windows.exe' '--remote-debugging-port=9222'
@@ -96,6 +97,26 @@ try {
   Start-Sleep 8
   if (Get-Process velocine-windows -ErrorAction SilentlyContinue) { throw 'The app opened again although the user closed it.' }
   Write-Host 'ok: the app stayed closed'
+
+  # 3. Opening a newer installer by hand replaces the old version without a question: nothing is clicked here.
+  Install-Old
+  $setup = Start-Process "$site/0.0.2.exe" -PassThru
+  Wait-For 'the opened installer replaced 0.0.1 without a click' 120 { (Get-ItemProperty $uninstall).DisplayVersion -eq '0.0.2' -and (Installed) -like '0.0.2*' }
+  Start-Sleep 3
+  & "$PSScriptRoot/screenshot.ps1" "$proof/update-4-installed-over.png"
+  if ($setup.HasExited) { throw 'The installer closed without showing its last page.' }
+  Stop-Process $setup.Id
+  Write-Host 'ok: the installer shows its last page'
+
+  # 4. A first install still asks.
+  Start-Process "$env:LOCALAPPDATA/Velocine/uninstall.exe" '/S' -Wait
+  Wait-For 'the app was removed' 60 { -not (Test-Path $exe) -and -not (Test-Path $uninstall) }
+  $setup = Start-Process "$site/0.0.2.exe" -PassThru
+  Start-Sleep 8
+  & "$PSScriptRoot/screenshot.ps1" "$proof/update-5-first-install.png"
+  if ((Test-Path $exe) -or $setup.HasExited) { throw 'A first install did not wait for the user.' }
+  Stop-Process $setup.Id
+  Write-Host 'ok: a first install shows its pages'
 } finally {
   Remove-Item $policy -ErrorAction SilentlyContinue
   Stop-Process $server.Id -ErrorAction SilentlyContinue
