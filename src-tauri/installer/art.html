@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- The installer's pictures, drawn from the app icon. scripts/make-installer-art.sh turns them into sidebar.bmp and header.bmp. -->
+<style>
+  @font-face { font-family: Figtree; src: url(../../src/fonts/figtree_semibold.ttf); font-weight: 600; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 600 29px Figtree; letter-spacing: -0.01em; color: #fff; }
+  .sidebar, .header { position: absolute; left: 0; overflow: hidden; }
+  .sidebar { top: 0; width: 164px; height: 314px; background: #0c0b11; }
+  .header { top: 314px; width: 150px; height: 57px; background: #000; font-size: 18px; }
+  img, b { position: absolute; }
+  img { mix-blend-mode: screen; }
+  .cone, .ray { position: absolute; inset: 92px 0 0; }
+  .cone { background: linear-gradient(#7b5bf5, rgb(123 91 245 / 0.5) 45%, rgb(123 91 245 / 0.12)); clip-path: polygon(44% 0, 56% 0, 106% 100%, -6% 100%); }
+  .ray { background: linear-gradient(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.08) 75%, transparent); clip-path: polygon(48% 0, 52% 0, 74% 100%, 26% 100%); }
+  .sidebar img { width: 170px; left: -3px; top: -4px; transform: rotate(90deg); }
+  .sidebar b { left: 0; right: 0; bottom: 34px; text-align: center; }
+  .header img { width: 76px; left: -10px; top: -9px; }
+  .header b { left: 59px; top: 17px; }
+</style>
+<div class="sidebar"><div class="cone"></div><div class="ray"></div><img src="../icons/icon.png" /><b>Velocine</b></div>
+<div class="header"><img src="../icons/icon.png" /><b>Velocine</b></div>

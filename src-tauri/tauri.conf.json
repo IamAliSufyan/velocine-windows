@@ -49,7 +49,12 @@
     "licenseFile": "../LICENSE",
     "windows": {
       "nsis": {
-        "installerHooks": "installer-hooks.nsh"
+        "installerHooks": "installer/hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "headerImage": "installer/header.bmp",
+        "uninstallerHeaderImage": "installer/header.bmp"
       }
     }
   },

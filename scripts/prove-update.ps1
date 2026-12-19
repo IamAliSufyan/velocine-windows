@@ -115,6 +115,11 @@ try {
   Start-Sleep 8
   & "$PSScriptRoot/screenshot.ps1" "$proof/update-5-first-install.png"
   if ((Test-Path $exe) -or $setup.HasExited) { throw 'A first install did not wait for the user.' }
+  $shell = New-Object -ComObject WScript.Shell
+  $shell.AppActivate($setup.Id) | Out-Null
+  $shell.SendKeys('{ENTER}')
+  Start-Sleep 2
+  & "$PSScriptRoot/screenshot.ps1" "$proof/update-6-inner-page.png"
   Stop-Process $setup.Id
   Write-Host 'ok: a first install shows its pages'
 } finally {

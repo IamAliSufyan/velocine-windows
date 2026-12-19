@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - src-tauri/src/updates.rs
-      - src-tauri/installer-hooks.nsh
+      - src-tauri/installer/**
       - scripts/prove-update.ps1
       - scripts/prove-update.mjs
       - .github/workflows/update-test.yml
