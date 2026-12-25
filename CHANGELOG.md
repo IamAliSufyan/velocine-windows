@@ -2,6 +2,16 @@
 
 What changed in each version of Velocine for Windows.
 
+## 0.3.2 (25 December 2026)
+
+**New**
+- While a video loads, the title's logo fills up from left to right to show how far it is.
+- A new version shows in the side bar, above Settings, on every page. It shows the download percentage, and then **Restart to update**.
+- Starting an update no longer closes the app when the download is done. It closes when you press **Restart to update**.
+
+**Fixed**
+- After a torrent source had failed once, it kept failing, and so did other episodes from the same torrent. The next try now starts fresh.
+
 ## 0.3.1 (25 December 2026)
 
 **Fixed**

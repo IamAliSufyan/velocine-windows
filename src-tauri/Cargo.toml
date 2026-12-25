@@ -1,6 +1,6 @@
 [package]
 name = "velocine-windows"
-version = "0.3.1"
+version = "0.3.2"
 description = "Velocine for Windows: a desktop app for Stremio accounts"
 authors = ["IamAliSufyan"]
 license = "MIT"
