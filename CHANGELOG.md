@@ -2,6 +2,16 @@
 
 What changed in each version of Velocine for Windows.
 
+## 0.3.1 (25 December 2026)
+
+**Fixed**
+- Torrent sources that came without trackers often failed with "Could not start the stream (Request timed out)". They now find people to load from the way Stremio does.
+- A source that takes too long no longer tells you to check the streaming server.
+- The installer replaces an older version without asking you to uninstall it first.
+
+**New**
+- The installer has Velocine's own pictures and icon.
+
 ## 0.3.0 (17 December 2026)
 
 **New**
