@@ -409,6 +409,8 @@ export const taskbarButtons = (playing: boolean, paused: boolean, hasPrevious: b
 export const checkUpdate = (asked: boolean) => invoke<UpdateInfo | null>('check_update', { asked });
 export const downloadUpdate = () => invoke<void>('download_update');
 export const installUpdate = () => invoke<void>('install_update');
+export const onUpdateProgress = (callback: (percent: number) => void) =>
+  listen<number>('update-progress', ({ payload }) => callback(payload));
 
 export interface AddonInfo {
   url: string;

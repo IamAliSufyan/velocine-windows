@@ -74,7 +74,11 @@ try {
   if ($LASTEXITCODE) { throw 'The update pop-up did not show.' }
   & "$PSScriptRoot/screenshot.ps1" "$proof/update-1-dialog.png"
   node "$PSScriptRoot/prove-update.mjs" press-update
-  Wait-For 'the Update button installed 0.0.2' 120 { (Installed) -like '0.0.2*' }
+  if ($LASTEXITCODE) { throw 'The update did not download in the background.' }
+  & "$PSScriptRoot/screenshot.ps1" "$proof/update-1b-side-bar.png"
+  if ((Installed) -notlike '0.0.1*') { throw 'It installed before the restart was pressed.' }
+  node "$PSScriptRoot/prove-update.mjs" press-restart
+  Wait-For 'Restart to update installed 0.0.2' 120 { (Installed) -like '0.0.2*' }
   Wait-For 'the app opened again' 60 { Get-Process velocine-windows -ErrorAction SilentlyContinue }
   Start-Sleep 8
   & "$PSScriptRoot/screenshot.ps1" "$proof/update-2-reopened.png"

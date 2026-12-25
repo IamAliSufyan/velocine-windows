@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -47,6 +47,12 @@ fn check_is_due(checked_at: i64, now: i64, asked: bool) -> bool {
 /// What the installer is told: no window when it runs after closing the app, a progress bar when the user waits.
 fn installer_arguments(reopen: bool) -> &'static [&'static str] {
     if reopen { &["/P", "/R", "/UPDATE"] } else { &["/S", "/UPDATE"] }
+}
+
+fn percent(done: u64, total: Option<u64>) -> Option<u32> {
+    let total = total.filter(|&t| t > 0)?;
+    let pct = (u128::from(done) * 100 / u128::from(total)).min(100);
+    Some(pct as u32)
 }
 
 fn info(updates: &Updates) -> Option<UpdateInfo> {
@@ -102,8 +108,22 @@ pub async fn download_update(app: AppHandle) -> Result<(), String> {
     let Some(update) = lock(&updates.found).clone() else {
         return Err("There is no update to install".into());
     };
+    let _ = app.emit("update-progress", 0u32);
+    let mut done: u64 = 0;
+    let mut last: u32 = 0;
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            |chunk, total| {
+                done = done.saturating_add(chunk as u64);
+                if let Some(pct) = percent(done, total)
+                    && pct != last
+                {
+                    last = pct;
+                    let _ = app.emit("update-progress", pct);
+                }
+            },
+            || {},
+        )
         .await
         .map_err(|_| "The update couldn't be downloaded".to_string())?;
     let folder = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("update");
@@ -152,5 +172,18 @@ mod tests {
         assert!(!installer_arguments(false).contains(&"/R"));
         assert!(installer_arguments(false).contains(&"/S"));
         assert!(installer_arguments(true).contains(&"/R"));
+    }
+
+    #[test]
+    fn percent_handles_missing_zero_overflow_and_cap() {
+        assert_eq!(percent(0, None), None);
+        assert_eq!(percent(100, Some(0)), None);
+        assert_eq!(percent(0, Some(100)), Some(0));
+        assert_eq!(percent(1, Some(200)), Some(0));
+        assert_eq!(percent(50, Some(200)), Some(25));
+        assert_eq!(percent(200, Some(200)), Some(100));
+        assert_eq!(percent(300, Some(200)), Some(100));
+        assert_eq!(percent(u64::MAX, Some(u64::MAX)), Some(100));
+        assert_eq!(percent(1 << 62, Some(1 << 63)), Some(50));
     }
 }

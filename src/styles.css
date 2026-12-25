@@ -88,6 +88,10 @@ kbd {
   content: ''; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; background: var(--accent);
 }
 .rail .space { flex: 1; }
+.rail .rail-update {
+  color: var(--text); font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
 .narrow .rail button span { display: none; }
 
 .page {
@@ -647,6 +651,7 @@ kbd {
   .caption button:hover { background: var(--line-strong); }
   .caption .close:hover { background: #c42b1c; color: #fff; }
   .rail button:hover:not([aria-current]), .status:hover { background: var(--surface); color: var(--text); }
+  .rail button.rail-update:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--text); }
   .button:hover:not(:disabled) { background: rgb(255 255 255 / 0.18); }
   .button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent), #fff 12%); }
   .text-button:hover { color: var(--text); }
@@ -1030,6 +1035,7 @@ kbd {
   .dl-source-row .source-card:active, .dl-offline-card:active, .dl-season-btn:active { transform: none; }
 }
 .update-notes { max-height: 180px; overflow-y: auto; white-space: pre-wrap; font-size: 13px; line-height: 19px; }
+.update-button { font-variant-numeric: tabular-nums; }
 input.edit-row-name { min-width: 0; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); font: inherit; user-select: text; }
 input.edit-row-name:hover { border-color: var(--line); }
 input.edit-row-name:focus { border-color: var(--accent); background: var(--surface); outline: none; }

@@ -52,7 +52,7 @@ import { canGoBack, canGoForward, consumeAutoPlay, current, move, newHistory, op
 import { SignIn } from './SignIn';
 import { TitlePage } from './TitlePage';
 import { toast, ToastHost } from './Toast';
-import { UpdateDialog, useUpdates } from './Updates';
+import { UpdateDialog, UpdateRailItem, useUpdates } from './Updates';
 
 const TABS = [
   { name: 'home', label: 'Home', icon: House },
@@ -881,6 +881,9 @@ export function App({ start, backdrop, onReopen, ...props }: { start: api.Start;
           );
         })}
         <div class="space" data-tauri-drag-region />
+        {updates.update && (
+          <UpdateRailItem updates={updates} narrow={narrow} onOpenSettings={() => go({ name: 'settings' })} />
+        )}
         <button
           title={narrow ? 'Settings (Ctrl+,)' : undefined}
           aria-label="Settings"

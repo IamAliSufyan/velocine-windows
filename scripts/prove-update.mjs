@@ -40,6 +40,9 @@ if (step === 'switch-off' || step === 'switch-on') {
   await until('the pop-up', () => run(`!!${button}`));
 } else if (step === 'press-update') {
   await run(`${button}.click()`);
+  await until('the side bar offers the restart', () => run(`document.querySelector('.rail-update')?.getAttribute('aria-label') === 'Restart to update'`));
+} else if (step === 'press-restart') {
+  await run(`document.querySelector('.rail-update').click()`);
 } else {
   throw new Error(`Unknown step ${step}`);
 }
