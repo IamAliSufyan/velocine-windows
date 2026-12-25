@@ -312,6 +312,7 @@ export const setVolume = (percent: number) => invoke<void>('set_volume', { perce
 export const playerSet = (setting: PlayerSetting) => invoke<void>('player_set', { setting });
 export const audioDevices = () => invoke<AudioDevice[]>('audio_devices');
 export const playerStats = () => invoke<PlayerStats | null>('player_stats');
+export const loadingProgress = () => invoke<number | null>('loading_progress');
 export const addonSubtitles = () => invoke<AddonSubtitle[]>('addon_subtitles');
 export const useAddonSubtitle = (index: number, second = false) => invoke<void>('use_addon_subtitle', { index, second });
 export const upNext = () => invoke<UpNext | null>('up_next');

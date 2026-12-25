@@ -121,6 +121,62 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   cast: 'Cast to a TV',
 };
 
+function LoadingLogo(props: { logo: string; name: string; torrent: boolean; onBroken: () => void }) {
+  const [percent, setPercent] = useState(() => (props.torrent ? 0 : 100));
+
+  useEffect(() => {
+    if (!props.torrent) {
+      setPercent(100);
+      return;
+    }
+    setPercent(0);
+    let cancelled = false;
+    let timer = 0;
+    const poll = () => {
+      void api.loadingProgress().then(
+        (p) => {
+          if (cancelled) return;
+          if (p !== null && Number.isFinite(p)) {
+            setPercent((prev) => Math.max(prev, Math.min(100, p)));
+          }
+          timer = window.setTimeout(poll, 500);
+        },
+        () => {
+          if (!cancelled) timer = window.setTimeout(poll, 500);
+        },
+      );
+    };
+    poll();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [props.torrent]);
+
+  return (
+    <>
+      <div
+        class="loading-logo"
+        role="progressbar"
+        aria-label="Loading"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={props.torrent ? Math.round(percent) : undefined}
+      >
+        <img class="loading-logo-base" src={props.logo} alt="" onError={props.onBroken} />
+        <img
+          class="loading-logo-fill"
+          src={props.logo}
+          alt=""
+          style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
+          onError={props.onBroken}
+        />
+      </div>
+      <h2 class="loading-name">{props.name}</h2>
+    </>
+  );
+}
+
 /** The controls over the video. The video itself is a native window under this page. */
 export function Player(props: {
   playKey?: string;
@@ -1559,7 +1615,17 @@ export function Player(props: {
     >
       {!loaded && (
         <div class="message">
-          <h2 class="pulse">{props.name}</h2>
+          {props.what?.title.logo && !logoBroken ? (
+            <LoadingLogo
+              key={playKey}
+              logo={props.what.title.logo}
+              name={props.name}
+              torrent={Boolean(props.what?.source.infoHash)}
+              onBroken={() => setLogoBroken(true)}
+            />
+          ) : (
+            <h2 class="pulse">{props.name}</h2>
+          )}
         </div>
       )}
 

@@ -1164,6 +1164,19 @@ pub async fn player_stats(app: AppHandle) -> Result<Option<PlayerStats>, String>
 }
 
 #[tauri::command]
+pub async fn loading_progress(app: AppHandle) -> Result<Option<f64>, String> {
+    work(app, |_, s| {
+        let stats_url = lock(&s.playing)
+            .as_ref()
+            .and_then(|p| p.source_kind.torrent_stats_url().map(String::from));
+        Ok(stats_url
+            .as_deref()
+            .and_then(player_tools::fetch_loading_percent))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn addon_subtitles(app: AppHandle) -> Result<Vec<AddonSubtitle>, String> {
     work(app, |_, s| {
         let (generation, kind, video_id) = {

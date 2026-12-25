@@ -151,6 +151,25 @@ pub fn fetch_torrent_stats(url: &str) -> Option<TorrentStats> {
     parse_torrent_stats(&json)
 }
 
+pub fn loading_percent(stats: &Value) -> f64 {
+    const MB: f64 = (1024 * 1024) as f64;
+    let peers = stats.get("peers").and_then(json_u64).unwrap_or(0) as f64;
+    let stream_len = stats.get("streamLen").and_then(json_u64).unwrap_or(0) as f64;
+    let downloaded = stats.get("downloaded").and_then(json_u64).unwrap_or(0) as f64;
+    let speed = stats.get("downloadSpeed").and_then(json_u64).unwrap_or(0) as f64;
+
+    let peers_score = (peers / 8.0).min(1.0) * 20.0;
+    let needed = (stream_len * 0.008).clamp(2.0 * MB, 8.0 * MB);
+    let downloaded_score = (downloaded / needed).min(1.0) * 70.0;
+    let speed_score = (speed / MB).min(1.0) * 10.0;
+    (peers_score + downloaded_score + speed_score).min(99.0)
+}
+
+pub fn fetch_loading_percent(url: &str) -> Option<f64> {
+    let json = http::get_json(url, TORRENT_STATS_TIMEOUT).ok()?;
+    Some(loading_percent(&json))
+}
+
 pub fn torrent_stats_url(server: &str, info_hash: &str, file_idx: i32) -> String {
     format!("{}/{info_hash}/{file_idx}/stats.json", server.trim_end_matches('/'))
 }
@@ -526,5 +545,39 @@ mod tests {
         let torrent = PlayingSource::Torrent { stats_url: "http://127.0.0.1:11470/aa/0/stats.json".into() };
         let out = hover.capture(1, Path::new("/nowhere/libmpv-2.dll"), Path::new("/tmp"), &torrent, 30.0);
         assert_eq!(out, Ok(None));
+    }
+
+    #[test]
+    fn loading_percent_scores_empty_high_middle_and_odd_fields() {
+        assert_eq!(loading_percent(&json!({})), 0.0);
+        assert_eq!(
+            loading_percent(&json!({
+                "peers": -3,
+                "streamLen": null,
+                "downloaded": "nope",
+                "downloadSpeed": -100.0
+            })),
+            0.0
+        );
+        assert_eq!(
+            loading_percent(&json!({
+                "peers": 50,
+                "streamLen": 2_000_000_000u64,
+                "downloaded": 50_000_000u64,
+                "downloadSpeed": 10_000_000u64
+            })),
+            99.0
+        );
+        // peers=4 -> 10, streamLen=500 MiB -> needed=4 MiB, downloaded=2 MiB -> 35, speed=0.5 MiB/s -> 5 => 50
+        let mb = 1024 * 1024u64;
+        assert_eq!(
+            loading_percent(&json!({
+                "peers": 4,
+                "streamLen": 500 * mb,
+                "downloaded": 2 * mb,
+                "downloadSpeed": mb / 2
+            })),
+            50.0
+        );
     }
 }

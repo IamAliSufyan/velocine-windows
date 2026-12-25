@@ -119,6 +119,7 @@ pub fn run() {
             commands::player_set,
             commands::audio_devices,
             commands::player_stats,
+            commands::loading_progress,
             commands::addon_subtitles,
             commands::use_addon_subtitle,
             commands::up_next,

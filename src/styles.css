@@ -628,6 +628,11 @@ kbd {
 
 .player .message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: #000; z-index: -1; }
 .player .message h2 { max-width: 560px; }
+.player .loading-logo { display: grid; place-items: center; }
+.player .loading-logo img { grid-area: 1 / 1; display: block; max-width: min(420px, 70vw); max-height: 160px; object-fit: contain; }
+.player .loading-logo-base { opacity: 0.2; }
+.player .loading-logo-fill { transition: clip-path 500ms linear; }
+.player .message .loading-name { font-size: 18px; line-height: 24px; font-weight: 600; color: var(--text-2); }
 .pulse { animation: pulse 1.4s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity: 0.45; } }
 
@@ -664,7 +669,7 @@ kbd {
 }
 @media (prefers-reduced-motion: reduce) {
   .pulse, .player-panel.animate, .player-drawer.animate { animation: none; }
-  .button, .icon-button, .player .bar, .player .controls, .player-time, .seek-rail, .panel-close, .panel-option, .panel-switch-row, .switch-track, .switch-knob, .panel-reset, .step-btn, .choice-btn, .drawer-ep-row, .player-drawer .source-card, .player-drawer .chip-button, .player-drawer .pill, .mini-top, .mini-center, .mini-progress, .mini-btn { transition: none; }
+  .button, .icon-button, .player .bar, .player .controls, .player-time, .seek-rail, .panel-close, .panel-option, .panel-switch-row, .switch-track, .switch-knob, .panel-reset, .step-btn, .choice-btn, .drawer-ep-row, .player-drawer .source-card, .player-drawer .chip-button, .player-drawer .pill, .mini-top, .mini-center, .mini-progress, .mini-btn, .player .loading-logo-fill { transition: none; }
 }
 
 /* Phase 2 pages */
