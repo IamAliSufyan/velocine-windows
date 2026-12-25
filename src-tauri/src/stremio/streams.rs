@@ -12,6 +12,7 @@ use super::{str_field, url_encode};
 
 const STREAM_TIMEOUT: Duration = Duration::from_secs(15);
 const CREATE_TIMEOUT: Duration = Duration::from_secs(30);
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(3);
 pub const HEAVY_GB: f64 = 25.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -250,12 +251,20 @@ pub fn with_file_idx(mut playable: Playable, file_idx: i32) -> Playable {
 
 /// Resolves a source to a ready-to-fetch address and its file number, posting the torrent create request when needed.
 pub fn resolve_playable(source: &StreamItem, server: &str) -> Result<(Playable, i32), String> {
+    resolve_within(source, server, CREATE_TIMEOUT)
+}
+
+fn resolve_within(source: &StreamItem, server: &str, timeout: Duration) -> Result<(Playable, i32), String> {
     let mut playable = playable_url(source, server)
         .ok_or_else(|| "This source can't be opened.".to_string())?;
     let mut file_idx = source.file_idx;
     if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
-        let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
+        let res = http::post_json(create_url, create_body, timeout).map_err(|e| {
             if e == "Request timed out" {
+                // The server keeps a search that found nobody and gives it to every later try, so it is dropped.
+                if let Some(base) = create_url.strip_suffix("/create") {
+                    let _ = http::get_json(&format!("{base}/remove"), REMOVE_TIMEOUT);
+                }
                 "This source took too long to start.".to_string()
             } else {
                 format!("Could not start the stream ({e}). Check that the streaming server is running.")
@@ -726,6 +735,32 @@ mod tests {
         assert!((small.size_gb.unwrap_or(0.0) - 800.0 / 1024.0).abs() < 1e-9);
         assert_eq!(small.quality, 2);
         assert!(!small.heavy);
+    }
+
+    #[test]
+    fn a_search_that_found_nobody_is_dropped() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let server = format!("http://{}", listener.local_addr().expect("address"));
+        let asked = std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            let mut open = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().expect("connection");
+                let mut line = String::new();
+                BufReader::new(&socket).read_line(&mut line).expect("request");
+                if line.starts_with("GET") {
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                }
+                lines.push(line.trim_end().to_string());
+                open.push(socket);
+            }
+            lines
+        });
+        let torrent = StreamItem::parse(&json!({ "name": "T", "infoHash": "AABB" }), "A");
+        let error = resolve_within(&torrent, &server, Duration::from_millis(300)).err();
+        assert_eq!(error.as_deref(), Some("This source took too long to start."));
+        assert_eq!(asked.join().expect("server"), ["POST /aabb/create HTTP/1.1", "GET /aabb/remove HTTP/1.1"]);
     }
 
     #[test]
