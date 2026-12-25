@@ -215,16 +215,20 @@ pub fn playable_url(item: &StreamItem, server: &str) -> Option<Playable> {
         });
     };
     let base = server.trim_end_matches('/');
-    let mut sources = item.sources.clone();
-    let dht = format!("dht:{hash}");
-    if !sources.iter().any(|s| s == &dht) {
-        sources.push(dht);
+    let mut body = json!({ "torrent": { "infoHash": hash }, "guessFileIdx": {} });
+    let mut sources: Vec<String> = item
+        .sources
+        .iter()
+        .map(|s| if s.starts_with("tracker:") || s.starts_with("dht:") { s.clone() } else { format!("tracker:{s}") })
+        .collect();
+    // Without a tracker the server looks in its own list. A peerSearch would replace that list.
+    if sources.iter().any(|s| s.starts_with("tracker:")) {
+        let dht = format!("dht:{hash}");
+        if !sources.contains(&dht) {
+            sources.push(dht);
+        }
+        body["peerSearch"] = json!({ "sources": sources, "min": 40, "max": 150 });
     }
-    let body = json!({
-        "torrent": { "infoHash": hash },
-        "peerSearch": { "sources": sources, "min": 40, "max": 150 },
-        "guessFileIdx": {}
-    });
     Some(Playable {
         url: format!("{base}/{hash}/{}", item.file_idx),
         headers: BTreeMap::new(),
@@ -251,7 +255,11 @@ pub fn resolve_playable(source: &StreamItem, server: &str) -> Result<(Playable, 
     let mut file_idx = source.file_idx;
     if let (Some(create_url), Some(create_body)) = (&playable.create_url, &playable.create_body) {
         let res = http::post_json(create_url, create_body, CREATE_TIMEOUT).map_err(|e| {
-            format!("Could not start the stream ({e}). Check that the streaming server is running.")
+            if e == "Request timed out" {
+                "This source took too long to start.".to_string()
+            } else {
+                format!("Could not start the stream ({e}). Check that the streaming server is running.")
+            }
         })?;
         if source.file_idx < 0 {
             file_idx = res
@@ -743,6 +751,21 @@ mod tests {
         assert_eq!(tp.url, "http://127.0.0.1:11470/aabb/-1");
         assert_eq!(tp.create_url.as_deref(), Some("http://127.0.0.1:11470/aabb/create"));
         let body = tp.create_body.as_ref().expect("create body");
+        assert_eq!(body["peerSearch"]["sources"], json!(["tracker:udp://t.example.com", "dht:aabb"]));
+
+        // Without a tracker the server must use its own list, which a peerSearch would replace.
+        for sources in [json!(null), json!([]), json!(["dht:aabb"])] {
+            let bare = StreamItem::parse(&json!({ "name": "T", "infoHash": "AABB", "sources": sources }), "A");
+            let bare = playable_url(&bare, "http://127.0.0.1:11470").expect("torrent playable");
+            assert_eq!(bare.create_body.expect("create body").get("peerSearch"), None);
+        }
+
+        let plain = StreamItem::parse(
+            &json!({ "name": "T", "infoHash": "AABB", "sources": ["udp://t.example.com", "dht:aabb"] }),
+            "A",
+        );
+        let plain = playable_url(&plain, "http://127.0.0.1:11470").expect("torrent playable");
+        let body = plain.create_body.expect("create body");
         assert_eq!(body["peerSearch"]["sources"], json!(["tracker:udp://t.example.com", "dht:aabb"]));
 
         let updated = with_file_idx(tp, 3);
